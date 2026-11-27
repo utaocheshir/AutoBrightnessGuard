@@ -17,7 +17,7 @@ class ModuleUnitTest {
 
     @Test
     fun versionAndTagCheck() {
-        assertEquals("1.5.1", AutoBrightnessModule.VERSION)
+        assertEquals("1.5.2", AutoBrightnessModule.VERSION)
         assertEquals("224", AppEntryReceiver.SECRET_CODE_NUMBER)
         assertEquals("autobrightness_config", AutoBrightnessModule.REMOTE_PREFS_GROUP)
         assertEquals("AutoBrightnessGuard", AutoBrightnessModule.TAG)
@@ -27,6 +27,7 @@ class ModuleUnitTest {
         assertEquals("persist.autobrightness.min_floor", AutoBrightnessModule.PROP_MIN_FLOOR)
         assertEquals("persist.autobrightness.custom_min_nit", AutoBrightnessModule.PROP_CUSTOM_MIN_NIT)
         assertEquals("persist.autobrightness.dual_sensor_guard", AutoBrightnessModule.PROP_DUAL_SENSOR_GUARD)
+        assertEquals("persist.autobrightness.low_lux_stabilizer", AutoBrightnessModule.PROP_LOW_LUX_STABILIZER)
         assertEquals("persist.autobrightness.disable_main_sensor", AutoBrightnessModule.PROP_DISABLE_MAIN_SENSOR)
         assertEquals("persist.autobrightness.disable_aux_sensor", AutoBrightnessModule.PROP_DISABLE_AUX_SENSOR)
         assertEquals("persist.autobrightness.disable_pwm_sensor", AutoBrightnessModule.PROP_DISABLE_PWM_SENSOR)
@@ -186,15 +187,60 @@ class ModuleUnitTest {
     }
 
     @Test
+    fun lowLuxMainStabilizerCheck() {
+        val state = BrightnessMath.LowLuxState()
+
+        // 1. Dark room at 1.5 lx: upward glare spikes (PWM ON -> 5.5 lx) stay locked at 1.5 lx
+        assertEquals(1.5f, BrightnessMath.stabilizeDarkRoomMainLux(state, 1.5f, 1_000L), 0.01f)
+        assertEquals(1.5f, BrightnessMath.stabilizeDarkRoomMainLux(state, 5.5f, 2_000L), 0.01f)
+        assertEquals(1.5f, BrightnessMath.stabilizeDarkRoomMainLux(state, 1.8f, 3_000L), 0.01f)
+
+        // 2. White-content over-subtraction dips (PWM OFF -> 0.1 lx) when anchored at 4.0 lx stay locked
+        state.reset()
+        assertEquals(4.0f, BrightnessMath.stabilizeDarkRoomMainLux(state, 4.0f, 1_000L), 0.01f)
+        assertEquals(4.0f, BrightnessMath.stabilizeDarkRoomMainLux(state, 0.1f, 2_000L), 0.01f)
+        assertEquals(4.0f, BrightnessMath.stabilizeDarkRoomMainLux(state, 4.2f, 3_000L), 0.01f)
+
+        // 3. Large transient scroll flash (0.5 -> 9.0 lx for 1.5s then back) is rejected by 2.5s hold
+        state.reset()
+        assertEquals(0.5f, BrightnessMath.stabilizeDarkRoomMainLux(state, 0.5f, 1_000L), 0.01f)
+        assertEquals(0.5f, BrightnessMath.stabilizeDarkRoomMainLux(state, 9.0f, 2_000L), 0.01f)
+        assertEquals(0.5f, BrightnessMath.stabilizeDarkRoomMainLux(state, 9.5f, 3_500L), 0.01f)
+        assertEquals(0.5f, BrightnessMath.stabilizeDarkRoomMainLux(state, 1.0f, 4_200L), 0.01f)
+
+        // 4. Genuine dim bedside lamp (0.5 -> 12.0 lx sustained >= 2.5s) converges smoothly toward 12.0 lx
+        assertEquals(0.5f, BrightnessMath.stabilizeDarkRoomMainLux(state, 12.0f, 5_000L), 0.01f)
+        assertEquals(0.5f, BrightnessMath.stabilizeDarkRoomMainLux(state, 12.0f, 6_500L), 0.01f)
+        val firstStep = BrightnessMath.stabilizeDarkRoomMainLux(state, 12.0f, 7_600L)
+        assertTrue(firstStep in 3.0f..5.0f)
+        var settled = firstStep
+        var t = 8_000L
+        repeat(15) {
+            settled = BrightnessMath.stabilizeDarkRoomMainLux(state, 12.0f, t)
+            t += 400L
+        }
+        assertEquals(12.0f, settled, 0.5f)
+
+        // 5. Turning on bright room ceiling light (>= 28 lx) exits immediately
+        assertEquals(65.0f, BrightnessMath.stabilizeDarkRoomMainLux(state, 65.0f, t), 0.01f)
+        assertTrue(state.anchorLux.isNaN())
+
+        // 6. Session timeout after >20s screen sleep re-anchors cleanly to current dark level
+        assertEquals(2.0f, BrightnessMath.stabilizeDarkRoomMainLux(state, 2.0f, 100_000L), 0.01f)
+        assertEquals(6.0f, BrightnessMath.stabilizeDarkRoomMainLux(state, 6.0f, 125_000L), 0.01f)
+    }
+
+    @Test
     fun updateCheckerVersionComparison() {
         assertFalse(UpdateChecker.isVersionNewer("V1.3b", "1.3b"))
-        assertFalse(UpdateChecker.isVersionNewer("v1.5.1", "1.5.1"))
+        assertFalse(UpdateChecker.isVersionNewer("v1.5.2", "1.5.2"))
+        assertTrue(UpdateChecker.isVersionNewer("1.5.2", "1.5.1"))
         assertTrue(UpdateChecker.isVersionNewer("1.5.1", "1.5.0"))
         assertTrue(UpdateChecker.isVersionNewer("1.5.0", "1.4.5"))
         assertTrue(UpdateChecker.isVersionNewer("1.4.5", "1.4.4"))
         assertTrue(UpdateChecker.isVersionNewer("1.4.4", "1.4.3"))
         assertTrue(UpdateChecker.isVersionNewer("1.4", "1.3b"))
-        assertTrue(UpdateChecker.isVersionNewer("2.0", "1.5.1"))
+        assertTrue(UpdateChecker.isVersionNewer("2.0", "1.5.2"))
     }
 
     @Test

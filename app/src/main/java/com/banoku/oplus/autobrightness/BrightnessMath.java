@@ -12,6 +12,12 @@ public final class BrightnessMath {
     public static final float MAX_AUX_INDOOR_LUX = 200.0f;
     public static final float AUX_DEADBAND_LUX = 10.0f;
 
+    public static final float LOW_LUX_STABILIZER_CEILING = 20.0f;
+    public static final float LOW_LUX_FAST_ESCAPE_LUX = 28.0f;
+    public static final float LOW_LUX_MIN_DEADBAND = 5.0f;
+    public static final long LOW_LUX_HOLD_MS = 2500L;
+    public static final long LOW_LUX_SESSION_RESET_MS = 20_000L;
+
     public static final int CURVE_POINT_COUNT = 7;
     public static final float MIN_CURVE_NIT = 2.0f;
     public static final float MAX_CURVE_NIT = 3500.0f;
@@ -39,6 +45,120 @@ public final class BrightnessMath {
             this.enabled = enabled;
             this.nits = nits;
         }
+    }
+
+    public static final class LowLuxState {
+        public float anchorLux = Float.NaN;
+        public long lastCallMs = 0L;
+        public long pendingSinceMs = 0L;
+        public int pendingDir = 0;
+        public boolean settling = false;
+
+        public void reset() {
+            anchorLux = Float.NaN;
+            lastCallMs = 0L;
+            pendingSinceMs = 0L;
+            pendingDir = 0;
+            settling = false;
+        }
+    }
+
+    /**
+     * Suppresses dark-room under-display MAIN sensor oscillation caused by OLED screen content
+     * (upward spikes when high_pwm_rgb is ON, or downward over-subtraction dips when OFF).
+     *
+     * While anchored in darkness (<= 20 lx), swings within max(5 lx, anchor * 0.45) are locked out,
+     * larger moderate swings require 2.5s of sustained same-direction signal before converging via EMA,
+     * and genuine room lighting (>= 28 lx) exits immediately.
+     */
+    public static float stabilizeDarkRoomMainLux(LowLuxState state, float mainLux, long nowMs) {
+        if (state == null || Float.isNaN(mainLux) || Float.isInfinite(mainLux) || mainLux < 0f) {
+            return mainLux;
+        }
+
+        boolean sessionExpired = state.lastCallMs <= 0L || (nowMs - state.lastCallMs) > LOW_LUX_SESSION_RESET_MS;
+        state.lastCallMs = nowMs;
+
+        if (mainLux >= LOW_LUX_FAST_ESCAPE_LUX) {
+            state.anchorLux = Float.NaN;
+            state.pendingSinceMs = 0L;
+            state.pendingDir = 0;
+            state.settling = false;
+            return mainLux;
+        }
+
+        if (Float.isNaN(state.anchorLux) || sessionExpired) {
+            state.pendingSinceMs = 0L;
+            state.pendingDir = 0;
+            state.settling = false;
+            if (mainLux <= LOW_LUX_STABILIZER_CEILING) {
+                state.anchorLux = mainLux;
+                return mainLux;
+            }
+            state.anchorLux = Float.NaN;
+            return mainLux;
+        }
+
+        float anchor = state.anchorLux;
+        float delta = mainLux - anchor;
+        float absDelta = Math.abs(delta);
+        float deadband = Math.max(LOW_LUX_MIN_DEADBAND, anchor * 0.45f);
+        int dir = delta > 0f ? 1 : (delta < 0f ? -1 : 0);
+
+        if (state.settling) {
+            if (dir != 0 && dir != state.pendingDir && absDelta > deadband) {
+                // Trend reversed sharply before settling finished -> restart hold check
+                state.settling = false;
+                state.pendingSinceMs = nowMs;
+                state.pendingDir = dir;
+                return anchor;
+            }
+            float next = stepAuxEma(anchor, mainLux, 0.30f);
+            state.anchorLux = next;
+            if (Math.abs(mainLux - next) <= 0.75f) {
+                state.anchorLux = mainLux;
+                state.settling = false;
+                state.pendingSinceMs = 0L;
+                state.pendingDir = 0;
+            }
+            if (state.anchorLux > LOW_LUX_STABILIZER_CEILING && mainLux > LOW_LUX_STABILIZER_CEILING) {
+                float out = state.anchorLux;
+                state.anchorLux = Float.NaN;
+                state.settling = false;
+                state.pendingSinceMs = 0L;
+                state.pendingDir = 0;
+                return out;
+            }
+            return state.anchorLux;
+        }
+
+        if (absDelta <= deadband) {
+            state.pendingSinceMs = 0L;
+            state.pendingDir = 0;
+            return anchor;
+        }
+
+        if (state.pendingSinceMs == 0L || state.pendingDir != dir) {
+            state.pendingSinceMs = nowMs;
+            state.pendingDir = dir;
+            return anchor;
+        }
+
+        if ((nowMs - state.pendingSinceMs) < LOW_LUX_HOLD_MS) {
+            return anchor;
+        }
+
+        // Sustained ambient change confirmed -> smoothly converge to new light level
+        state.settling = true;
+        float next = stepAuxEma(anchor, mainLux, 0.30f);
+        state.anchorLux = next;
+        if (next > LOW_LUX_STABILIZER_CEILING && mainLux > LOW_LUX_STABILIZER_CEILING) {
+            state.anchorLux = Float.NaN;
+            state.settling = false;
+            state.pendingSinceMs = 0L;
+            state.pendingDir = 0;
+        }
+        return next;
     }
 
     /**

@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 
 /**
- * Auto Brightness Guard 1.5.1 (Vector Framework + LSPosed Universal Edition).
+ * Auto Brightness Guard 1.5.2 (Vector Framework + LSPosed Universal Edition).
  *
  * Dual-Channel Config & Telemetry:
  * - Primary IPC: LibXposed RemotePreferences ("autobrightness_config") on Vector / modern LSPosed.
@@ -36,14 +36,14 @@ import java.util.concurrent.atomic.AtomicIntegerArray;
  * 2. Ambient Adapter Guard: OplusBrightnessAmbientAdapter.resetAmbientAdapter(String)
  * 3. Anti-Drift Stability Guard: handleStableForceChange() & handleSmallChangeAnimating()
  * 4. Night Reading / Custom Unconditional Floor + Dark-Env 20-min Dimming Guard (4a + 4b)
- * 5. Dual 360° Aux Sensor Balancer: LuxEvent$LuxEventResult.calculateAuxLux(mainLux, auxLux)
+ * 5. Dual 360° Aux Sensor Balancer + Dark-Room MAIN Stabilizer: calculateAuxLux(mainLux, auxLux)
  * 6. Live Custom Curve Override: OplusDisplayBrightnessModel.getValueByCurve(String, float)
  * 7. Under-Display PWM Sensor Guard: SystemSensorManager$SensorEventQueue (high_pwm_rgb)
  */
 public class AutoBrightnessModule extends XposedModule {
 
     public static final String TAG = "AutoBrightnessGuard";
-    public static final String VERSION = "1.5.1";
+    public static final String VERSION = "1.5.2";
     public static final String REMOTE_PREFS_GROUP = "autobrightness_config";
 
     // Legacy toggles (SystemProperties)
@@ -57,6 +57,7 @@ public class AutoBrightnessModule extends XposedModule {
     public static final String PROP_MIN_FLOOR = "persist.autobrightness.min_floor";
     public static final String PROP_CUSTOM_MIN_NIT = "persist.autobrightness.custom_min_nit";
     public static final String PROP_DUAL_SENSOR_GUARD = "persist.autobrightness.dual_sensor_guard";
+    public static final String PROP_LOW_LUX_STABILIZER = "persist.autobrightness.low_lux_stabilizer";
     public static final String PROP_DISABLE_MAIN_SENSOR = "persist.autobrightness.disable_main_sensor";
     public static final String PROP_DISABLE_AUX_SENSOR = "persist.autobrightness.disable_aux_sensor";
     public static final String PROP_DISABLE_PWM_SENSOR = "persist.autobrightness.disable_pwm_sensor";
@@ -101,7 +102,10 @@ public class AutoBrightnessModule extends XposedModule {
     private static final float MAX_AUX_INDOOR_LUX = BrightnessMath.MAX_AUX_INDOOR_LUX;
     private static final int MAX_PASS_LOGS = 10;
     private static final int CALLER_FRAMES = 10;
-    private static final long STATS_LOG_INTERVAL_MS = 60_000L;
+    private static final long STATS_LOG_INTERVAL_MS = 900_000L; // 15 min routine snapshot (prevents log flooding)
+    private static final long STATS_VERBOSE_INTERVAL_MS = 180_000L; // 3 min when verbose debug logging is enabled
+    private static final long STATS_FORCE_COOLDOWN_MS = 60_000L; // coalesce back-to-back Reset + Ambient block snapshots
+    private static final long HEARTBEAT_REEMIT_INTERVAL_MS = 3_600_000L; // 60 min logd wrap-around safeguard
 
     private final AtomicInteger blockedReset = new AtomicInteger();
     private final AtomicInteger passedReset = new AtomicInteger();
@@ -154,6 +158,9 @@ public class AutoBrightnessModule extends XposedModule {
     private volatile BrightnessMath.CurveConfig mCachedCurveConfig =
             new BrightnessMath.CurveConfig(false, BrightnessMath.copyDefaults());
     private volatile float mLastAuxEmaLux = Float.NaN;
+    private final Object mLowLuxLock = new Object();
+    private final BrightnessMath.LowLuxState mLowLuxState = new BrightnessMath.LowLuxState();
+    private volatile long mLastLowLuxCountMs = 0L;
     private volatile long mLastStockSampleMs = 0L;
     private volatile String mLastStockCurve = "";
 
@@ -187,6 +194,7 @@ public class AutoBrightnessModule extends XposedModule {
         final boolean autoFloor;
         final float customMinNit;
         final boolean dualSensorGuard;
+        final boolean lowLuxStabilizer;
         final boolean disableMainSensor;
         final boolean disableAuxSensor;
         final boolean disablePwmSensor;
@@ -202,6 +210,7 @@ public class AutoBrightnessModule extends XposedModule {
                 boolean autoFloor,
                 float customMinNit,
                 boolean dualSensorGuard,
+                boolean lowLuxStabilizer,
                 boolean disableMainSensor,
                 boolean disableAuxSensor,
                 boolean disablePwmSensor,
@@ -216,6 +225,7 @@ public class AutoBrightnessModule extends XposedModule {
             this.autoFloor = autoFloor;
             this.customMinNit = customMinNit;
             this.dualSensorGuard = dualSensorGuard;
+            this.lowLuxStabilizer = lowLuxStabilizer;
             this.disableMainSensor = disableMainSensor;
             this.disableAuxSensor = disableAuxSensor;
             this.disablePwmSensor = disablePwmSensor;
@@ -722,11 +732,38 @@ public class AutoBrightnessModule extends XposedModule {
     }
 
     /**
-     * 5. Dual 360° Aux Sensor Balancer + Individual Sensor Disable Toggles:
-     * - If disable_aux_sensor is enabled: returns mainLux (ignores rear sensor).
-     * - If disable_main_sensor is enabled: returns auxLux (uses rear sensor directly).
-     * - Otherwise smooths significant indoor spikes (> 10 lx deadband, > 1.15x) with blend + EMA (0.35 alpha).
+     * 5. Dual 360° Aux Sensor Balancer + Dark-Room MAIN Stabilizer + Sensor Disable Toggles:
+     * - Stabilizes dark-room (<= 20 lx) MAIN under-display oscillation caused by OLED content changes
+     *   (both upward high_pwm_rgb glare spikes and downward over-subtraction dips).
+     * - If disable_aux_sensor is enabled: returns (optionally stabilized) mainLux.
+     * - If disable_main_sensor is enabled: returns auxLux directly (rear sensor is immune to screen content).
+     * - Otherwise smooths indoor rear spikes (> 10 lx deadband, > 1.15x) with blend + EMA (0.35 alpha).
      */
+    private float stabilizeDarkMain(float mainLux, boolean verboseLog) {
+        long now = SystemClock.elapsedRealtime();
+        float stabilized;
+        synchronized (mLowLuxLock) {
+            stabilized = BrightnessMath.stabilizeDarkRoomMainLux(mLowLuxState, mainLux, now);
+        }
+        if (!Float.isNaN(stabilized) && Math.abs(stabilized - mainLux) >= 0.75f) {
+            if (mLastLowLuxCountMs == 0L || (now - mLastLowLuxCountMs) >= BURST_COALESCE_SLOW_MS) {
+                mLastLowLuxCountMs = now;
+                int n = smoothedAuxSensor.incrementAndGet();
+                if (verboseLog && (n == 1 || n % 25 == 1)) {
+                    note(Log.INFO, "GUARD low-lux stabilized mainLux " + mainLux + " -> " + stabilized + " (#" + n + ")");
+                }
+                maybeLogCompactStats(false);
+            }
+        }
+        return stabilized;
+    }
+
+    private void resetLowLuxState() {
+        synchronized (mLowLuxLock) {
+            mLowLuxState.reset();
+        }
+    }
+
     private final class DualSensorAuxHook implements XposedInterface.Hooker {
         @Override
         public Object intercept(XposedInterface.Chain chain) throws Throwable {
@@ -734,25 +771,36 @@ public class AutoBrightnessModule extends XposedModule {
             boolean disableAux = cfg.disableAuxSensor;
             boolean disableMain = cfg.disableMainSensor;
             boolean dualGuard = cfg.dualSensorGuard;
+            boolean lowLuxStabilizer = cfg.lowLuxStabilizer;
 
-            if (!disableAux && !disableMain && !dualGuard) {
+            if (!disableAux && !disableMain && !dualGuard && !lowLuxStabilizer) {
                 mLastAuxEmaLux = Float.NaN;
+                resetLowLuxState();
                 return chain.proceed();
             }
 
             try {
-                float mainLux = (Float) chain.getArg(0);
+                float rawMainLux = (Float) chain.getArg(0);
                 float auxLux = (Float) chain.getArg(1);
 
-                if (disableAux && !disableMain && !Float.isNaN(mainLux) && mainLux >= 0f) {
-                    return mainLux;
-                }
                 if (disableMain && !disableAux && !Float.isNaN(auxLux) && auxLux >= 0f) {
+                    resetLowLuxState();
                     return auxLux;
                 }
 
-                if (dualGuard && BrightnessMath.shouldSmoothIndoorAuxLux(mainLux, auxLux)) {
-                    float blended = smoothIndoorAuxLux(mainLux, auxLux);
+                float effectiveMain = lowLuxStabilizer
+                        ? stabilizeDarkMain(rawMainLux, cfg.verboseLog)
+                        : rawMainLux;
+                if (!lowLuxStabilizer) {
+                    resetLowLuxState();
+                }
+
+                if (disableAux && !disableMain && !Float.isNaN(effectiveMain) && effectiveMain >= 0f) {
+                    return effectiveMain;
+                }
+
+                if (dualGuard && BrightnessMath.shouldSmoothIndoorAuxLux(effectiveMain, auxLux)) {
+                    float blended = smoothIndoorAuxLux(effectiveMain, auxLux);
                     float smoothed = BrightnessMath.stepAuxEma(mLastAuxEmaLux, blended, 0.35f);
                     mLastAuxEmaLux = smoothed;
 
@@ -762,14 +810,18 @@ public class AutoBrightnessModule extends XposedModule {
                             mLastAuxCountMs = now;
                             int n = smoothedAuxSensor.incrementAndGet();
                             if (n == 1 || (n % 25 == 1 && cfg.verboseLog)) {
-                                note(Log.INFO, "GUARD dual-sensor smoothed auxLux (" + mainLux + ", " + auxLux + ") -> " + smoothed);
+                                note(Log.INFO, "GUARD dual-sensor smoothed auxLux (" + effectiveMain + ", " + auxLux + ") -> " + smoothed);
                             }
                             maybeLogCompactStats(false);
                         }
                     }
                     return smoothed;
                 }
-                mLastAuxEmaLux = Float.isNaN(auxLux) ? mainLux : Math.max(mainLux, auxLux);
+                mLastAuxEmaLux = Float.isNaN(auxLux) ? effectiveMain : Math.max(effectiveMain, auxLux);
+
+                if (!Float.isNaN(effectiveMain) && Math.abs(effectiveMain - rawMainLux) > 0.01f) {
+                    return chain.proceed(new Object[] { effectiveMain, auxLux });
+                }
             } catch (Throwable ignored) { }
 
             return chain.proceed();
@@ -938,12 +990,20 @@ public class AutoBrightnessModule extends XposedModule {
         long total = (long) blockedReset.get() + blockedAmbient.get() + stabilizedDrift.get()
                 + clampedBrightness.get() + skippedDarkEnv.get() + smoothedAuxSensor.get()
                 + appliedCustomCurve.get() + blockedPwmSensor.get();
+        if (total == 0L) {
+            return;
+        }
         long now = SystemClock.elapsedRealtime();
-        boolean heartbeatDue = (now - mLastHeartbeatReemitMs) >= 300_000L;
+        boolean heartbeatDue = (now - mLastHeartbeatReemitMs) >= HEARTBEAT_REEMIT_INTERVAL_MS;
         if (total == mLastLoggedTotalEvents && !heartbeatDue) {
             return;
         }
-        if (!force && mLastStatsLogMs != 0L && (now - mLastStatsLogMs) < STATS_LOG_INTERVAL_MS) {
+        SettingsSnapshot snap = mSettingsSnapshot;
+        long routineInterval = (snap != null && snap.verboseLog)
+                ? STATS_VERBOSE_INTERVAL_MS
+                : STATS_LOG_INTERVAL_MS;
+        long minInterval = force ? STATS_FORCE_COOLDOWN_MS : routineInterval;
+        if (mLastStatsLogMs != 0L && (now - mLastStatsLogMs) < minInterval) {
             return;
         }
         mLastStatsLogMs = now;
@@ -990,6 +1050,7 @@ public class AutoBrightnessModule extends XposedModule {
                 readBoolWithChannel("pref_min_floor", PROP_MIN_FLOOR, true, preferRemote),
                 readFloatWithChannel("pref_custom_min_nit", PROP_CUSTOM_MIN_NIT, 0f, 0f, BrightnessMath.MAX_CUSTOM_FLOOR_NIT, preferRemote),
                 readBoolWithChannel("pref_dual_sensor_guard", PROP_DUAL_SENSOR_GUARD, true, preferRemote),
+                readBoolWithChannel("pref_low_lux_stabilizer", PROP_LOW_LUX_STABILIZER, true, preferRemote),
                 readBoolWithChannel("pref_disable_main_sensor", PROP_DISABLE_MAIN_SENSOR, false, preferRemote),
                 readBoolWithChannel("pref_disable_aux_sensor", PROP_DISABLE_AUX_SENSOR, false, preferRemote),
                 readBoolWithChannel("pref_disable_pwm_sensor", PROP_DISABLE_PWM_SENSOR, false, preferRemote),

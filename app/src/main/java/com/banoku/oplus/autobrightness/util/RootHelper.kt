@@ -932,6 +932,7 @@ object RootHelper {
                 msg.contains("DarkEnv") || msg.contains("floor clamped") -> logFloorDark++
                 msg.contains("CURVE override") -> logCurve++
                 msg.contains("dual-sensor smoothed") ||
+                    msg.contains("low-lux stabilized") ||
                     msg.contains("GUARD PWM sensor") -> logStabilitySensors++
             }
         }

@@ -215,8 +215,16 @@ fun FaqTabContent(modifier: Modifier = Modifier) {
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
 
                                 ChangelogBlock(
-                                    versionTitle = stringResource(R.string.changelog_v151_title),
+                                    versionTitle = stringResource(R.string.changelog_v152_title),
                                     color = colors.accentGreen,
+                                    body = stringResource(R.string.changelog_v152_body)
+                                )
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+
+                                ChangelogBlock(
+                                    versionTitle = stringResource(R.string.changelog_v151_title),
+                                    color = colors.accentCyan,
                                     body = stringResource(R.string.changelog_v151_body)
                                 )
 

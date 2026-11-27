@@ -284,6 +284,7 @@ object XposedBridgeClient {
                 .putBoolean("pref_min_floor", isAutoFloor)
                 .putFloat("pref_custom_min_nit", effectiveCustomNit)
                 .putBoolean("pref_dual_sensor_guard", localPrefs.getBoolean("pref_dual_sensor_guard", true))
+                .putBoolean("pref_low_lux_stabilizer", localPrefs.getBoolean("pref_low_lux_stabilizer", true))
                 .putBoolean("pref_disable_main_sensor", localPrefs.getBoolean("pref_disable_main_sensor", false))
                 .putBoolean("pref_disable_aux_sensor", localPrefs.getBoolean("pref_disable_aux_sensor", false))
                 .putBoolean("pref_disable_pwm_sensor", localPrefs.getBoolean("pref_disable_pwm_sensor", false))
@@ -325,6 +326,7 @@ object XposedBridgeClient {
                 AutoBrightnessModule.PROP_MIN_FLOOR to if (isAutoFloor) "1" else "0",
                 AutoBrightnessModule.PROP_CUSTOM_MIN_NIT to customPropStr,
                 AutoBrightnessModule.PROP_DUAL_SENSOR_GUARD to b("pref_dual_sensor_guard", true),
+                AutoBrightnessModule.PROP_LOW_LUX_STABILIZER to b("pref_low_lux_stabilizer", true),
                 AutoBrightnessModule.PROP_DISABLE_MAIN_SENSOR to b("pref_disable_main_sensor", false),
                 AutoBrightnessModule.PROP_DISABLE_AUX_SENSOR to b("pref_disable_aux_sensor", false),
                 AutoBrightnessModule.PROP_DISABLE_PWM_SENSOR to b("pref_disable_pwm_sensor", false),

@@ -106,6 +106,7 @@ fun SettingsTabContent(
         mutableFloatStateOf(prefs.getFloat("pref_custom_min_nit", 12.0f).coerceIn(1f, 150f))
     }
     var dualSensorGuard by remember { mutableStateOf(prefs.getBoolean("pref_dual_sensor_guard", true)) }
+    var lowLuxStabilizer by remember { mutableStateOf(prefs.getBoolean("pref_low_lux_stabilizer", true)) }
 
     var isIconHidden by remember {
         val comp = AppEntryReceiver.launcherAliasComponent(context)
@@ -410,6 +411,23 @@ fun SettingsTabContent(
                         dualSensorGuard = newState
                         scope.launch {
                             XposedBridgeClient.syncBoolean(prefs, "pref_dual_sensor_guard", AutoBrightnessModule.PROP_DUAL_SENSOR_GUARD, newState)
+                        }
+                        Toast.makeText(context, toastApplied, Toast.LENGTH_SHORT).show()
+                    }
+                )
+            }
+
+            item {
+                SettingSwitchCard(
+                    title = stringResource(R.string.pref_low_lux_stabilizer_title),
+                    desc = stringResource(R.string.pref_low_lux_stabilizer_desc),
+                    osBadge = stringResource(R.string.os_tag_16_17),
+                    checked = lowLuxStabilizer,
+                    testTag = "switch_low_lux_stabilizer",
+                    onCheckedChange = { newState ->
+                        lowLuxStabilizer = newState
+                        scope.launch {
+                            XposedBridgeClient.syncBoolean(prefs, "pref_low_lux_stabilizer", AutoBrightnessModule.PROP_LOW_LUX_STABILIZER, newState)
                         }
                         Toast.makeText(context, toastApplied, Toast.LENGTH_SHORT).show()
                     }
