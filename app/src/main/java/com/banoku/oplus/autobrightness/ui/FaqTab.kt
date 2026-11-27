@@ -52,9 +52,11 @@ import com.banoku.oplus.autobrightness.util.UpdateChecker
 fun FaqTabContent(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val colors = AppTheme.colors
-    var expandedFaq by remember { mutableStateOf<Int?>(0) }
-    var hooksGuideExpanded by remember { mutableStateOf(true) }
+    // All Help/FAQ cards start collapsed by default
+    var expandedFaq by remember { mutableStateOf<Int?>(null) }
+    var hooksGuideExpanded by remember { mutableStateOf(false) }
     var changelogExpanded by remember { mutableStateOf(false) }
+    var aboutExpanded by remember { mutableStateOf(false) }
 
     val faqPairs = listOf(
         R.string.faq_q0 to R.string.faq_a0,
@@ -275,50 +277,73 @@ fun FaqTabContent(modifier: Modifier = Modifier) {
 
             item {
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("about_card"),
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.about_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = stringResource(R.string.about_body_fmt, BuildConfig.VERSION_NAME),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = 48.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    UpdateChecker.openInBrowser(context, UpdateChecker.GITHUB_REPO_URL)
-                                }
-                                .padding(vertical = 8.dp, horizontal = 4.dp)
-                                .testTag("github_repo_link"),
+                                .clickable { aboutExpanded = !aboutExpanded }
+                                .padding(18.dp)
+                                .testTag("about_card_toggle"),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = stringResource(R.string.open_github_desc),
-                                tint = colors.accentCyan,
-                                modifier = Modifier.size(18.dp)
-                            )
                             Text(
-                                text = UpdateChecker.GITHUB_REPO_URL,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.accentCyan,
-                                textDecoration = TextDecoration.Underline
+                                text = stringResource(R.string.about_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
                             )
+                            Icon(
+                                imageVector = if (aboutExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                contentDescription = null
+                            )
+                        }
+
+                        AnimatedVisibility(visible = aboutExpanded) {
+                            Column(
+                                modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 18.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.about_body_fmt, BuildConfig.VERSION_NAME),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            UpdateChecker.openInBrowser(context, UpdateChecker.GITHUB_REPO_URL)
+                                        }
+                                        .padding(vertical = 8.dp, horizontal = 4.dp)
+                                        .testTag("github_repo_link"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = stringResource(R.string.open_github_desc),
+                                        tint = colors.accentCyan,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = UpdateChecker.GITHUB_REPO_URL,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.accentCyan,
+                                        textDecoration = TextDecoration.Underline
+                                    )
+                                }
+                            }
                         }
                     }
                 }
