@@ -286,19 +286,27 @@ public final class BrightnessMath {
                 && auxLux > (mainLux * 1.15f);
     }
 
+    public static final int SENSOR_TYPE_LIGHT = 5;
     public static final int SENSOR_TYPE_PROXIMITY = 8;
+
+    public static final int HANDLE_STATE_UNKNOWN = 0;
+    public static final int HANDLE_STATE_IGNORE = 1;
+    public static final int HANDLE_STATE_PWM = 2;
+    public static final int HANDLE_STATE_MAIN = 3;
+    public static final int HANDLE_STATE_AUX = 4;
 
     public static boolean shouldRaiseNitFloor(float nit, float floorNits) {
         return !Float.isNaN(nit) && nit > 0f && floorNits > 0f && nit < (floorNits - 0.05f);
     }
 
     /**
-     * Strictly matches the under-display High-PWM ambient channel (qti.sensor.high_pwm_rgb)
-     * while NEVER blocking tcs3720 Proximity (TYPE_PROXIMITY), Wise_RGB, CCT, or pocket/ToF sensors.
+     * Classifies a system_server SensorEventQueue handle into MAIN, AUX, PWM, or IGNORE
+     * while NEVER touching tcs3720 Proximity (TYPE_PROXIMITY), gesture/phone prox, Wise_RGB, CCT,
+     * pocket, or ToF/laser sensors.
      */
-    public static boolean isTargetPwmSensor(int sensorType, String rawName, String rawStringType) {
+    public static int classifySensorRole(int sensorType, String rawName, String rawStringType) {
         if (sensorType == SENSOR_TYPE_PROXIMITY) {
-            return false;
+            return HANDLE_STATE_IGNORE;
         }
         String name = rawName != null ? rawName.toLowerCase(Locale.US) : "";
         String st = rawStringType != null ? rawStringType.toLowerCase(Locale.US) : "";
@@ -308,10 +316,49 @@ public final class BrightnessMath {
                 || st.contains("cct") || name.contains("cct")
                 || st.contains("wise_rgb") || name.contains("wise_rgb") || name.contains("wise rgb")
                 || st.contains("pocket") || name.contains("pocket")
-                || st.contains("flight") || name.contains("flight")) {
-            return false;
+                || st.contains("flight") || name.contains("flight")
+                || st.contains("tof") || name.contains("tof")
+                || st.contains("laser") || name.contains("laser")
+                || st.contains("flicker") || name.contains("flicker")
+                || st.contains("spectral") || name.contains("spectral")
+                || st.contains("camera") || name.contains("camera")
+                || st.contains("flashlight") || name.contains("flashlight")) {
+            return HANDLE_STATE_IGNORE;
         }
-        return st.contains("high_pwm") || name.contains("high_pwm") || name.contains("high pwm");
+
+        if (st.contains("high_pwm") || name.contains("high_pwm") || name.contains("high pwm")) {
+            return HANDLE_STATE_PWM;
+        }
+
+        boolean looksLikeLight = sensorType == SENSOR_TYPE_LIGHT
+                || st.contains("light") || name.contains("light")
+                || st.contains("als") || name.contains("als")
+                || st.contains("lux") || name.contains("lux")
+                || st.contains("ambient") || name.contains("ambient");
+        if (!looksLikeLight) {
+            return HANDLE_STATE_IGNORE;
+        }
+
+        if (st.contains("light_rear") || st.contains("rear_light")
+                || st.contains("rear") || name.contains("rear")
+                || st.contains("back") || name.contains("back")
+                || st.contains("aux") || name.contains("aux")) {
+            return HANDLE_STATE_AUX;
+        }
+
+        if (sensorType == SENSOR_TYPE_LIGHT) {
+            return HANDLE_STATE_MAIN;
+        }
+
+        return HANDLE_STATE_IGNORE;
+    }
+
+    /**
+     * Strictly matches the under-display High-PWM ambient channel (qti.sensor.high_pwm_rgb)
+     * while NEVER blocking tcs3720 Proximity (TYPE_PROXIMITY), Wise_RGB, CCT, or pocket/ToF sensors.
+     */
+    public static boolean isTargetPwmSensor(int sensorType, String rawName, String rawStringType) {
+        return classifySensorRole(sensorType, rawName, rawStringType) == HANDLE_STATE_PWM;
     }
 
     public static float parseFloatBounded(String raw, float defaultVal, float minVal, float maxVal) {

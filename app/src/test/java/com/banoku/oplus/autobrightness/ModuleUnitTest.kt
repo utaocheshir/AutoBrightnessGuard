@@ -188,6 +188,97 @@ class ModuleUnitTest {
     }
 
     @Test
+    fun sensorRoleClassificationCheck() {
+        // Front TYPE_LIGHT -> MAIN
+        assertEquals(
+            BrightnessMath.HANDLE_STATE_MAIN,
+            BrightnessMath.classifySensorRole(
+                BrightnessMath.SENSOR_TYPE_LIGHT,
+                "tcs3720 Light Sensor Non-wakeup",
+                "android.sensor.light"
+            )
+        )
+
+        // Rear / AUX light sensors (both TYPE_LIGHT and vendor type) -> AUX
+        assertEquals(
+            BrightnessMath.HANDLE_STATE_AUX,
+            BrightnessMath.classifySensorRole(
+                BrightnessMath.SENSOR_TYPE_LIGHT,
+                "Rear Ambient Light Sensor",
+                "android.sensor.light"
+            )
+        )
+        assertEquals(
+            BrightnessMath.HANDLE_STATE_AUX,
+            BrightnessMath.classifySensorRole(
+                33171080,
+                "oplus_rear_als Non-wakeup",
+                "qti.sensor.light_rear"
+            )
+        )
+        assertEquals(
+            BrightnessMath.HANDLE_STATE_AUX,
+            BrightnessMath.classifySensorRole(
+                33171081,
+                "Aux Light Sensor Non-wakeup",
+                "qti.sensor.aux_light"
+            )
+        )
+
+        // High-PWM under-display channel -> PWM
+        assertEquals(
+            BrightnessMath.HANDLE_STATE_PWM,
+            BrightnessMath.classifySensorRole(
+                33171070,
+                "tcs3720 Oplus High_pwm Light Sensor Non-wakeup",
+                "qti.sensor.high_pwm_rgb"
+            )
+        )
+
+        // Proximity, Wise_RGB, CCT, pocket, flicker, camera -> IGNORE
+        assertEquals(
+            BrightnessMath.HANDLE_STATE_IGNORE,
+            BrightnessMath.classifySensorRole(
+                BrightnessMath.SENSOR_TYPE_PROXIMITY,
+                "tcs3720 Proximity Sensor Wakeup",
+                "android.sensor.proximity"
+            )
+        )
+        assertEquals(
+            BrightnessMath.HANDLE_STATE_IGNORE,
+            BrightnessMath.classifySensorRole(
+                33171028,
+                "tcs3720 Oplus Wise_RGB Sensor Non-wakeup",
+                "qti.sensor.wise_rgb"
+            )
+        )
+        assertEquals(
+            BrightnessMath.HANDLE_STATE_IGNORE,
+            BrightnessMath.classifySensorRole(
+                33171074,
+                "tcs3720 Oplus High_pwm CCT Sensor Non-wakeup",
+                "qti.sensor.high_pwm_cct"
+            )
+        )
+        assertEquals(
+            BrightnessMath.HANDLE_STATE_IGNORE,
+            BrightnessMath.classifySensorRole(
+                33171090,
+                "oplus_pocket_light",
+                "qti.sensor.pocket"
+            )
+        )
+        assertEquals(
+            BrightnessMath.HANDLE_STATE_IGNORE,
+            BrightnessMath.classifySensorRole(
+                33171091,
+                "Flicker Light Sensor",
+                "qti.sensor.flicker"
+            )
+        )
+    }
+
+    @Test
     fun lowLuxMainStabilizerCheck() {
         val state = BrightnessMath.LowLuxState()
 

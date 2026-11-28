@@ -164,18 +164,20 @@ public class AutoBrightnessModule extends XposedModule {
     private volatile BrightnessMath.DarkMixConfig mCachedDarkMixConfig =
             BrightnessMath.parseDarkMixConfig("");
     private volatile float mLastAuxEmaLux = Float.NaN;
+    private volatile float mLastRawAuxLux = Float.NaN;
+    private volatile long mLastHalAuxMs = 0L;
+    private volatile float mLastLoggedCurveLux = Float.NaN;
+    private volatile long mLastCurveVerboseLogMs = 0L;
     private final Object mLowLuxLock = new Object();
     private final BrightnessMath.LowLuxState mLowLuxState = new BrightnessMath.LowLuxState();
     private volatile long mLastLowLuxCountMs = 0L;
+    private volatile long mLastHalMainHandledMs = 0L;
+    private volatile long mLastHalMixLogMs = 0L;
     private volatile long mLastStockSampleMs = 0L;
     private volatile String mLastStockCurve = "";
 
     // Fast thread-safe handle cache for SystemSensorManager$SensorEventQueue (covers handles > 256 like 0x06a5=1701)
-    // Cache states: 0 = unseen, 1 = non-PWM pass-through, 2 = target high_pwm_rgb sensor
     private static final int SENSOR_HANDLE_CACHE_SIZE = 4096;
-    private static final int HANDLE_STATE_UNKNOWN = 0;
-    private static final int HANDLE_STATE_IGNORE = 1;
-    private static final int HANDLE_STATE_PWM = 2;
     private volatile Field mQueueSensorsEventsField;
     private final AtomicIntegerArray mSensorHandleStates = new AtomicIntegerArray(SENSOR_HANDLE_CACHE_SIZE);
     private volatile long mLastPwmPropCheckMs = 0L;
@@ -515,7 +517,7 @@ public class AutoBrightnessModule extends XposedModule {
             eventsField.setAccessible(true);
             mQueueSensorsEventsField = eventsField;
             hook(dispatch).intercept(new PwmSensorGuardHook());
-            note(Log.INFO, "Hook [7/7] SystemSensorManager$SensorEventQueue high_pwm_rgb guard installed");
+            note(Log.INFO, "Hook [7/7] SystemSensorManager$SensorEventQueue sensor guard & mixer installed");
             return true;
         } catch (Throwable t) {
             note(Log.INFO, "Hook [7/7] PWM sensor guard skipped: " + t.getMessage());
@@ -801,22 +803,32 @@ public class AutoBrightnessModule extends XposedModule {
                 float rawMainLux = (Float) chain.getArg(0);
                 float auxLux = (Float) chain.getArg(1);
 
+                // Seed raw AUX lux if SensorEventQueue hasn't delivered a fresher AUX tick yet
+                if (!Float.isNaN(auxLux) && auxLux >= 0f) {
+                    long nowMs = SystemClock.elapsedRealtime();
+                    if (mLastHalAuxMs == 0L || (nowMs - mLastHalAuxMs) >= 15_000L) {
+                        mLastRawAuxLux = auxLux;
+                    }
+                }
+
                 if (disableMain && !disableAux && !Float.isNaN(auxLux) && auxLux >= 0f) {
                     resetLowLuxState();
                     return auxLux;
                 }
 
                 BrightnessMath.DarkMixConfig mixCfg = resolveDarkMixConfig(cfg.darkMixRaw);
+                long nowAuxMs = SystemClock.elapsedRealtime();
+                boolean halHandledRecently = mLastHalMainHandledMs > 0L
+                        && (nowAuxMs - mLastHalMainHandledMs) < 30_000L;
 
-                // Dark-room MAIN + AUX cross-sensor mixer: neutralizes face-reflection positive feedback
-                if (lowLuxStabilizer && !disableAux && !Float.isNaN(auxLux) && auxLux >= 0f) {
+                // Fallback dark-room MAIN + AUX cross-sensor mixer if HAL SensorEventQueue didn't already process MAIN
+                if (!halHandledRecently && lowLuxStabilizer && !disableAux && !Float.isNaN(auxLux) && auxLux >= 0f) {
                     float mixed = BrightnessMath.computeDarkRoomMixedLux(rawMainLux, auxLux, mixCfg);
                     if (!Float.isNaN(mixed) && Math.abs(mixed - rawMainLux) >= 0.05f) {
                         resetLowLuxState();
                         mLastAuxEmaLux = mixed;
-                        long now = SystemClock.elapsedRealtime();
-                        if (mLastLowLuxCountMs == 0L || (now - mLastLowLuxCountMs) >= BURST_COALESCE_FAST_MS) {
-                            mLastLowLuxCountMs = now;
+                        if (mLastLowLuxCountMs == 0L || (nowAuxMs - mLastLowLuxCountMs) >= BURST_COALESCE_FAST_MS) {
+                            mLastLowLuxCountMs = nowAuxMs;
                             int n = smoothedAuxSensor.incrementAndGet();
                             if (cfg.verboseLog) {
                                 note(Log.INFO, String.format(Locale.US,
@@ -830,7 +842,7 @@ public class AutoBrightnessModule extends XposedModule {
                     }
                 }
 
-                float effectiveMain = (lowLuxStabilizer && (disableAux || Float.isNaN(auxLux) || auxLux < 0f))
+                float effectiveMain = (!halHandledRecently && lowLuxStabilizer && (disableAux || Float.isNaN(auxLux) || auxLux < 0f))
                         ? stabilizeDarkMain(rawMainLux, mixCfg.reflectionBreakoutLux, cfg.verboseLog)
                         : rawMainLux;
                 if (!lowLuxStabilizer) {
@@ -927,13 +939,25 @@ public class AutoBrightnessModule extends XposedModule {
                         }
                         maybeSampleStockCurve(chain, name);
                         long now = SystemClock.elapsedRealtime();
+                        boolean counted = false;
                         if (mLastCurveCountMs == 0L || (now - mLastCurveCountMs) >= BURST_COALESCE_SLOW_MS) {
                             mLastCurveCountMs = now;
                             int n = appliedCustomCurve.incrementAndGet();
+                            counted = true;
                             if (n == 1 || (n % 50 == 1 && cfgSnap.verboseLog)) {
+                                mLastLoggedCurveLux = lux;
+                                mLastCurveVerboseLogMs = now;
                                 note(Log.INFO, "CURVE override lux=" + lux + " -> " + customNit + " nits (#" + n + ")");
                             }
                             maybeLogCompactStats(false);
+                        }
+                        if (!counted && cfgSnap.verboseLog
+                                && (Float.isNaN(mLastLoggedCurveLux)
+                                || (Math.abs(lux - mLastLoggedCurveLux) >= 1.5f
+                                && (now - mLastCurveVerboseLogMs) >= 3_000L))) {
+                            mLastLoggedCurveLux = lux;
+                            mLastCurveVerboseLogMs = now;
+                            note(Log.INFO, "CURVE override lux=" + lux + " -> " + customNit + " nits (#" + appliedCustomCurve.get() + ")");
                         }
                         return customNit;
                     } else {
@@ -953,18 +977,15 @@ public class AutoBrightnessModule extends XposedModule {
     }
 
     /**
-     * 7. Under-Display PWM Sensor Guard: suppresses SensorEventQueue.dispatchSensorEvent
-     * inside system_server for the under-display high_pwm_rgb (tcs3720) sensor when disabled,
-     * with near-zero overhead on other sensors.
+     * 7. Raw SensorEventQueue Dispatcher (PWM kill-switch + HAL-level MAIN/AUX dark-room mixer):
+     * - Drops high_pwm_rgb events when PWM • #7 is disabled (never touching Proximity/Wise_RGB/CCT).
+     * - Tracks latest rear AUX lux and applies MAIN/AUX dark-room mixing (or MAIN override) directly
+     *   to values[0] on front TYPE_LIGHT events BEFORE SensorDelegate/LuxEvent/AmbientAdapter run.
      */
     private final class PwmSensorGuardHook implements XposedInterface.Hooker {
-        private boolean isPwmDisabledCached() {
-            return getSettings().disablePwmSensor;
-        }
-
-        private boolean detectPwmSensor(Object queueInstance, int handle) {
+        private int detectSensorRole(Object queueInstance, int handle, boolean verboseLog) {
             Field eventsField = mQueueSensorsEventsField;
-            if (queueInstance == null || eventsField == null) return false;
+            if (queueInstance == null || eventsField == null) return BrightnessMath.HANDLE_STATE_UNKNOWN;
             try {
                 Object mapObj = eventsField.get(queueInstance);
                 if (mapObj instanceof SparseArray) {
@@ -973,46 +994,124 @@ public class AutoBrightnessModule extends XposedModule {
                     SensorEvent se = events.get(handle);
                     if (se != null && se.sensor != null) {
                         Sensor s = se.sensor;
-                        boolean isPwm = BrightnessMath.isTargetPwmSensor(
+                        int role = BrightnessMath.classifySensorRole(
                                 s.getType(), s.getName(), s.getStringType());
                         if (handle >= 0 && handle < SENSOR_HANDLE_CACHE_SIZE) {
-                            mSensorHandleStates.set(
-                                    handle, isPwm ? HANDLE_STATE_PWM : HANDLE_STATE_IGNORE);
+                            mSensorHandleStates.set(handle, role);
                         }
-                        return isPwm;
+                        if (verboseLog && role != BrightnessMath.HANDLE_STATE_IGNORE) {
+                            String roleName = role == BrightnessMath.HANDLE_STATE_MAIN ? "MAIN"
+                                    : (role == BrightnessMath.HANDLE_STATE_AUX ? "AUX" : "PWM");
+                            note(Log.INFO, "Sensor detected role=" + roleName
+                                    + " handle=" + handle
+                                    + " type=" + s.getType()
+                                    + " name=" + s.getName()
+                                    + " st=" + s.getStringType());
+                        }
+                        return role;
                     }
                 }
             } catch (Throwable ignored) { }
-            return false;
+            return BrightnessMath.HANDLE_STATE_UNKNOWN;
         }
 
         @Override
         public Object intercept(XposedInterface.Chain chain) throws Throwable {
             try {
                 int handle = (Integer) chain.getArg(0);
-                boolean isPwm;
-                int cachedState = (handle >= 0 && handle < SENSOR_HANDLE_CACHE_SIZE)
+                int cachedRole = (handle >= 0 && handle < SENSOR_HANDLE_CACHE_SIZE)
                         ? mSensorHandleStates.get(handle)
-                        : HANDLE_STATE_UNKNOWN;
-                if (cachedState == HANDLE_STATE_IGNORE) {
+                        : BrightnessMath.HANDLE_STATE_UNKNOWN;
+                if (cachedRole == BrightnessMath.HANDLE_STATE_IGNORE) {
                     return chain.proceed();
-                } else if (cachedState == HANDLE_STATE_PWM) {
-                    isPwm = true;
-                } else {
-                    isPwm = detectPwmSensor(chain.getThisObject(), handle);
                 }
 
-                if (isPwm && isPwmDisabledCached()) {
-                    long now = SystemClock.elapsedRealtime();
-                    if (mLastPwmCountMs == 0L || (now - mLastPwmCountMs) >= BURST_COALESCE_FAST_MS) {
-                        mLastPwmCountMs = now;
-                        int n = blockedPwmSensor.incrementAndGet();
-                        if (n == 1 || (n % 50 == 1 && getSettings().verboseLog)) {
-                            note(Log.INFO, "GUARD PWM sensor (high_pwm) blocked (#" + n + ")");
+                SettingsSnapshot cfg = getSettings();
+                int role = (cachedRole != BrightnessMath.HANDLE_STATE_UNKNOWN)
+                        ? cachedRole
+                        : detectSensorRole(chain.getThisObject(), handle, cfg.verboseLog);
+
+                if (role == BrightnessMath.HANDLE_STATE_PWM) {
+                    if (cfg.disablePwmSensor) {
+                        long now = SystemClock.elapsedRealtime();
+                        if (mLastPwmCountMs == 0L || (now - mLastPwmCountMs) >= BURST_COALESCE_FAST_MS) {
+                            mLastPwmCountMs = now;
+                            int n = blockedPwmSensor.incrementAndGet();
+                            if (n == 1 || (n % 50 == 1 && cfg.verboseLog)) {
+                                note(Log.INFO, "GUARD PWM sensor (high_pwm) blocked (#" + n + ")");
+                            }
+                            maybeLogCompactStats(false);
                         }
-                        maybeLogCompactStats(false);
+                        return null;
                     }
-                    return null;
+                    return chain.proceed();
+                }
+
+                if (role == BrightnessMath.HANDLE_STATE_AUX) {
+                    Object valsObj = chain.getArg(1);
+                    if (valsObj instanceof float[]) {
+                        float[] values = (float[]) valsObj;
+                        if (values.length > 0 && !Float.isNaN(values[0]) && !Float.isInfinite(values[0]) && values[0] >= 0f) {
+                            mLastRawAuxLux = values[0];
+                            mLastHalAuxMs = SystemClock.elapsedRealtime();
+                        }
+                    }
+                    return chain.proceed();
+                }
+
+                if (role == BrightnessMath.HANDLE_STATE_MAIN) {
+                    Object valsObj = chain.getArg(1);
+                    if (valsObj instanceof float[]) {
+                        float[] values = (float[]) valsObj;
+                        if (values.length > 0 && !Float.isNaN(values[0]) && !Float.isInfinite(values[0]) && values[0] >= 0f) {
+                            float rawMain = values[0];
+                            float knownAux = mLastRawAuxLux;
+
+                            if (cfg.disableMainSensor && !cfg.disableAuxSensor && !Float.isNaN(knownAux) && knownAux >= 0f) {
+                                values[0] = knownAux;
+                                long now = SystemClock.elapsedRealtime();
+                                mLastHalMainHandledMs = now;
+                                if (cfg.verboseLog && (mLastHalMixLogMs == 0L || (now - mLastHalMixLogMs) >= BURST_COALESCE_FAST_MS)) {
+                                    mLastHalMixLogMs = now;
+                                    note(Log.INFO, String.format(Locale.US,
+                                            "GUARD main-off[HAL] MAIN=%.1f -> AUX=%.1f", rawMain, knownAux));
+                                }
+                                return chain.proceed();
+                            }
+
+                            if (cfg.lowLuxStabilizer) {
+                                mLastHalMainHandledMs = SystemClock.elapsedRealtime();
+                                BrightnessMath.DarkMixConfig mixCfg = resolveDarkMixConfig(cfg.darkMixRaw);
+                                if (!cfg.disableAuxSensor && !Float.isNaN(knownAux) && knownAux >= 0f) {
+                                    float mixed = BrightnessMath.computeDarkRoomMixedLux(rawMain, knownAux, mixCfg);
+                                    if (!Float.isNaN(mixed) && Math.abs(mixed - rawMain) >= 0.05f) {
+                                        values[0] = mixed;
+                                        resetLowLuxState();
+                                        long now = SystemClock.elapsedRealtime();
+                                        if (mLastLowLuxCountMs == 0L || (now - mLastLowLuxCountMs) >= BURST_COALESCE_FAST_MS) {
+                                            mLastLowLuxCountMs = now;
+                                            int n = smoothedAuxSensor.incrementAndGet();
+                                            if (cfg.verboseLog) {
+                                                note(Log.INFO, String.format(Locale.US,
+                                                        "GUARD sensor-mix[HAL] MAIN=%.1f AUX=%.1f -> %.1f (w=%d%%, aux<=%.0f, break>=%.0f) #%d",
+                                                        rawMain, knownAux, mixed,
+                                                        mixCfg.mainWeightPct, mixCfg.auxDarkCeilingLux, mixCfg.reflectionBreakoutLux, n));
+                                            }
+                                            maybeLogCompactStats(false);
+                                        }
+                                    }
+                                } else {
+                                    float stabilized = stabilizeDarkMain(rawMain, mixCfg.reflectionBreakoutLux, cfg.verboseLog);
+                                    if (!Float.isNaN(stabilized) && Math.abs(stabilized - rawMain) >= 0.05f) {
+                                        values[0] = stabilized;
+                                    }
+                                }
+                            } else {
+                                mLastHalMainHandledMs = 0L;
+                            }
+                        }
+                    }
+                    return chain.proceed();
                 }
             } catch (Throwable ignored) { }
 
