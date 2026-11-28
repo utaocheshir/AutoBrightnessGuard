@@ -933,6 +933,7 @@ object RootHelper {
                 msg.contains("CURVE override") -> logCurve++
                 msg.contains("dual-sensor smoothed") ||
                     msg.contains("low-lux stabilized") ||
+                    msg.contains("sensor-mix") ||
                     msg.contains("GUARD PWM sensor") -> logStabilitySensors++
             }
         }
@@ -1150,7 +1151,9 @@ object RootHelper {
                 msg.contains("BLOCKED resetAmbientAdapter") -> hitMap[2] = (hitMap[2] ?: 0) + 1
                 msg.contains("anti-drift suppressed") -> hitMap[3] = (hitMap[3] ?: 0) + 1
                 msg.contains("DarkEnv") || msg.contains("floor clamped") -> hitMap[4] = (hitMap[4] ?: 0) + 1
-                msg.contains("dual-sensor smoothed") -> hitMap[5] = (hitMap[5] ?: 0) + 1
+                msg.contains("dual-sensor smoothed") ||
+                    msg.contains("low-lux stabilized") ||
+                    msg.contains("sensor-mix") -> hitMap[5] = (hitMap[5] ?: 0) + 1
                 msg.contains("CURVE override") -> hitMap[6] = (hitMap[6] ?: 0) + 1
                 msg.contains("GUARD PWM sensor") -> hitMap[7] = (hitMap[7] ?: 0) + 1
             }

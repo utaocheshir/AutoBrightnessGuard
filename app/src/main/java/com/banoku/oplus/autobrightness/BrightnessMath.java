@@ -18,6 +18,11 @@ public final class BrightnessMath {
     public static final long LOW_LUX_HOLD_MS = 2500L;
     public static final long LOW_LUX_SESSION_RESET_MS = 20_000L;
 
+    public static final int DEFAULT_DARK_MIX_MAIN_PCT = 15;
+    public static final float DEFAULT_DARK_MIX_AUX_CEILING = 5.0f;
+    public static final float DEFAULT_DARK_MIX_BREAKOUT_LUX = 75.0f;
+    public static final float DARK_MIX_RAMP_SPAN_LUX = 10.0f;
+
     public static final int CURVE_POINT_COUNT = 7;
     public static final float MIN_CURVE_NIT = 2.0f;
     public static final float MAX_CURVE_NIT = 3500.0f;
@@ -47,6 +52,18 @@ public final class BrightnessMath {
         }
     }
 
+    public static final class DarkMixConfig {
+        public final int mainWeightPct;
+        public final float auxDarkCeilingLux;
+        public final float reflectionBreakoutLux;
+
+        public DarkMixConfig(int mainWeightPct, float auxDarkCeilingLux, float reflectionBreakoutLux) {
+            this.mainWeightPct = mainWeightPct;
+            this.auxDarkCeilingLux = auxDarkCeilingLux;
+            this.reflectionBreakoutLux = reflectionBreakoutLux;
+        }
+    }
+
     public static final class LowLuxState {
         public float anchorLux = Float.NaN;
         public long lastCallMs = 0L;
@@ -63,6 +80,64 @@ public final class BrightnessMath {
         }
     }
 
+    public static DarkMixConfig parseDarkMixConfig(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return new DarkMixConfig(
+                    DEFAULT_DARK_MIX_MAIN_PCT,
+                    DEFAULT_DARK_MIX_AUX_CEILING,
+                    DEFAULT_DARK_MIX_BREAKOUT_LUX
+            );
+        }
+        String[] parts = raw.trim().split(",");
+        if (parts.length < 3) {
+            return new DarkMixConfig(
+                    DEFAULT_DARK_MIX_MAIN_PCT,
+                    DEFAULT_DARK_MIX_AUX_CEILING,
+                    DEFAULT_DARK_MIX_BREAKOUT_LUX
+            );
+        }
+        int mainPct = Math.round(parseFloatBounded(parts[0], DEFAULT_DARK_MIX_MAIN_PCT, 0f, 100f));
+        float auxMax = parseFloatBounded(parts[1], DEFAULT_DARK_MIX_AUX_CEILING, 1f, 25f);
+        float breakout = parseFloatBounded(parts[2], DEFAULT_DARK_MIX_BREAKOUT_LUX, 20f, 150f);
+        return new DarkMixConfig(mainPct, auxMax, breakout);
+    }
+
+    public static String serializeDarkMixConfig(int mainWeightPct, float auxDarkCeilingLux, float reflectionBreakoutLux) {
+        int pct = Math.max(0, Math.min(100, mainWeightPct));
+        int aux = Math.round(clamp(auxDarkCeilingLux, 1f, 25f));
+        int brk = Math.round(clamp(reflectionBreakoutLux, 20f, 150f));
+        return pct + "," + aux + "," + brk;
+    }
+
+    /**
+     * Dark-room MAIN + AUX mixer:
+     * - When rear AUX sensor sees darkness (<= auxDarkCeilingLux) and front MAIN is below
+     *   reflectionBreakoutLux, mixes MAIN * w + AUX * (1 - w) instead of ColorOS's max(MAIN, AUX),
+     *   neutralizing screen-reflection feedback off the user's face.
+     * - Smoothly ramps w -> 100% across [auxDarkCeilingLux .. auxDarkCeilingLux + 10 lx]
+     *   so crossing the ambient threshold produces zero sudden brightness step.
+     * - Immediately exits to raw MAIN at >= reflectionBreakoutLux (bright room / covered AUX).
+     */
+    public static float computeDarkRoomMixedLux(float mainLux, float auxLux, DarkMixConfig cfg) {
+        if (cfg == null || Float.isNaN(mainLux) || Float.isInfinite(mainLux) || mainLux < 0f
+                || Float.isNaN(auxLux) || Float.isInfinite(auxLux) || auxLux < 0f) {
+            return mainLux;
+        }
+        if (mainLux >= cfg.reflectionBreakoutLux) {
+            return mainLux;
+        }
+        float baseWeight = clamp(cfg.mainWeightPct / 100f, 0f, 1f);
+        float ramp = 0f;
+        if (auxLux > cfg.auxDarkCeilingLux) {
+            ramp = clamp((auxLux - cfg.auxDarkCeilingLux) / DARK_MIX_RAMP_SPAN_LUX, 0f, 1f);
+        }
+        float effectiveMainWeight = baseWeight + (1.0f - baseWeight) * ramp;
+        if (effectiveMainWeight >= 0.999f) {
+            return mainLux;
+        }
+        return mainLux * effectiveMainWeight + auxLux * (1.0f - effectiveMainWeight);
+    }
+
     /**
      * Suppresses dark-room under-display MAIN sensor oscillation caused by OLED screen content
      * (upward spikes when high_pwm_rgb is ON, or downward over-subtraction dips when OFF).
@@ -72,14 +147,24 @@ public final class BrightnessMath {
      * and genuine room lighting (>= 28 lx) exits immediately.
      */
     public static float stabilizeDarkRoomMainLux(LowLuxState state, float mainLux, long nowMs) {
+        return stabilizeDarkRoomMainLux(state, mainLux, nowMs, LOW_LUX_FAST_ESCAPE_LUX);
+    }
+
+    public static float stabilizeDarkRoomMainLux(
+            LowLuxState state,
+            float mainLux,
+            long nowMs,
+            float fastEscapeLux
+    ) {
         if (state == null || Float.isNaN(mainLux) || Float.isInfinite(mainLux) || mainLux < 0f) {
             return mainLux;
         }
 
+        float escapeThreshold = Math.max(LOW_LUX_STABILIZER_CEILING + 2.0f, fastEscapeLux);
         boolean sessionExpired = state.lastCallMs <= 0L || (nowMs - state.lastCallMs) > LOW_LUX_SESSION_RESET_MS;
         state.lastCallMs = nowMs;
 
-        if (mainLux >= LOW_LUX_FAST_ESCAPE_LUX) {
+        if (mainLux >= escapeThreshold) {
             state.anchorLux = Float.NaN;
             state.pendingSinceMs = 0L;
             state.pendingDir = 0;

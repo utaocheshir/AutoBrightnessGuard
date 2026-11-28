@@ -273,6 +273,8 @@ object XposedBridgeClient {
         val rp = remotePrefs ?: return
         val (isAutoFloor, effectiveCustomNit) = resolveEffectiveFloor(localPrefs)
         val curve = localPrefs.getString("pref_curve_config", "").orEmpty()
+        val darkMix = localPrefs.getString("pref_dark_mix_config", "15,5,75")
+            .takeIf { !it.isNullOrBlank() } ?: "15,5,75"
 
         try {
             rp.edit()
@@ -285,6 +287,7 @@ object XposedBridgeClient {
                 .putFloat("pref_custom_min_nit", effectiveCustomNit)
                 .putBoolean("pref_dual_sensor_guard", localPrefs.getBoolean("pref_dual_sensor_guard", true))
                 .putBoolean("pref_low_lux_stabilizer", localPrefs.getBoolean("pref_low_lux_stabilizer", true))
+                .putString("pref_dark_mix_config", darkMix)
                 .putBoolean("pref_disable_main_sensor", localPrefs.getBoolean("pref_disable_main_sensor", false))
                 .putBoolean("pref_disable_aux_sensor", localPrefs.getBoolean("pref_disable_aux_sensor", false))
                 .putBoolean("pref_disable_pwm_sensor", localPrefs.getBoolean("pref_disable_pwm_sensor", false))
@@ -310,6 +313,8 @@ object XposedBridgeClient {
         withContext(Dispatchers.IO) {
             val (isAutoFloor, effectiveCustomNit) = resolveEffectiveFloor(localPrefs)
             val curve = localPrefs.getString("pref_curve_config", "").orEmpty()
+            val darkMix = localPrefs.getString("pref_dark_mix_config", "15,5,75")
+                .takeIf { !it.isNullOrBlank() } ?: "15,5,75"
             val customPropStr = if (effectiveCustomNit >= 0.5f) {
                 String.format(Locale.US, "%.1f", effectiveCustomNit)
             } else {
@@ -327,6 +332,7 @@ object XposedBridgeClient {
                 AutoBrightnessModule.PROP_CUSTOM_MIN_NIT to customPropStr,
                 AutoBrightnessModule.PROP_DUAL_SENSOR_GUARD to b("pref_dual_sensor_guard", true),
                 AutoBrightnessModule.PROP_LOW_LUX_STABILIZER to b("pref_low_lux_stabilizer", true),
+                AutoBrightnessModule.PROP_DARK_MIX_CONFIG to darkMix,
                 AutoBrightnessModule.PROP_DISABLE_MAIN_SENSOR to b("pref_disable_main_sensor", false),
                 AutoBrightnessModule.PROP_DISABLE_AUX_SENSOR to b("pref_disable_aux_sensor", false),
                 AutoBrightnessModule.PROP_DISABLE_PWM_SENSOR to b("pref_disable_pwm_sensor", false),

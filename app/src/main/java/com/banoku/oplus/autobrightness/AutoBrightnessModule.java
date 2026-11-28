@@ -58,6 +58,7 @@ public class AutoBrightnessModule extends XposedModule {
     public static final String PROP_CUSTOM_MIN_NIT = "persist.autobrightness.custom_min_nit";
     public static final String PROP_DUAL_SENSOR_GUARD = "persist.autobrightness.dual_sensor_guard";
     public static final String PROP_LOW_LUX_STABILIZER = "persist.autobrightness.low_lux_stabilizer";
+    public static final String PROP_DARK_MIX_CONFIG = "persist.autobrightness.dark_mix";
     public static final String PROP_DISABLE_MAIN_SENSOR = "persist.autobrightness.disable_main_sensor";
     public static final String PROP_DISABLE_AUX_SENSOR = "persist.autobrightness.disable_aux_sensor";
     public static final String PROP_DISABLE_PWM_SENSOR = "persist.autobrightness.disable_pwm_sensor";
@@ -133,6 +134,8 @@ public class AutoBrightnessModule extends XposedModule {
                 mSettingsSnapshot = null;
                 if ("pref_curve_config".equals(key)) {
                     mLastRawCurve = "";
+                } else if ("pref_dark_mix_config".equals(key)) {
+                    mLastRawDarkMix = "";
                 } else if ("pref_disable_pwm_sensor".equals(key)) {
                     mLastPwmPropCheckMs = 0L;
                 }
@@ -157,6 +160,9 @@ public class AutoBrightnessModule extends XposedModule {
     private volatile String mLastRawCurve = "";
     private volatile BrightnessMath.CurveConfig mCachedCurveConfig =
             new BrightnessMath.CurveConfig(false, BrightnessMath.copyDefaults());
+    private volatile String mLastRawDarkMix = "";
+    private volatile BrightnessMath.DarkMixConfig mCachedDarkMixConfig =
+            BrightnessMath.parseDarkMixConfig("");
     private volatile float mLastAuxEmaLux = Float.NaN;
     private final Object mLowLuxLock = new Object();
     private final BrightnessMath.LowLuxState mLowLuxState = new BrightnessMath.LowLuxState();
@@ -195,6 +201,7 @@ public class AutoBrightnessModule extends XposedModule {
         final float customMinNit;
         final boolean dualSensorGuard;
         final boolean lowLuxStabilizer;
+        final String darkMixRaw;
         final boolean disableMainSensor;
         final boolean disableAuxSensor;
         final boolean disablePwmSensor;
@@ -211,6 +218,7 @@ public class AutoBrightnessModule extends XposedModule {
                 float customMinNit,
                 boolean dualSensorGuard,
                 boolean lowLuxStabilizer,
+                String darkMixRaw,
                 boolean disableMainSensor,
                 boolean disableAuxSensor,
                 boolean disablePwmSensor,
@@ -226,6 +234,7 @@ public class AutoBrightnessModule extends XposedModule {
             this.customMinNit = customMinNit;
             this.dualSensorGuard = dualSensorGuard;
             this.lowLuxStabilizer = lowLuxStabilizer;
+            this.darkMixRaw = darkMixRaw;
             this.disableMainSensor = disableMainSensor;
             this.disableAuxSensor = disableAuxSensor;
             this.disablePwmSensor = disablePwmSensor;
@@ -739,11 +748,20 @@ public class AutoBrightnessModule extends XposedModule {
      * - If disable_main_sensor is enabled: returns auxLux directly (rear sensor is immune to screen content).
      * - Otherwise smooths indoor rear spikes (> 10 lx deadband, > 1.15x) with blend + EMA (0.35 alpha).
      */
-    private float stabilizeDarkMain(float mainLux, boolean verboseLog) {
+    private BrightnessMath.DarkMixConfig resolveDarkMixConfig(String raw) {
+        String safeRaw = raw != null ? raw : "";
+        if (!safeRaw.equals(mLastRawDarkMix)) {
+            mCachedDarkMixConfig = BrightnessMath.parseDarkMixConfig(safeRaw);
+            mLastRawDarkMix = safeRaw;
+        }
+        return mCachedDarkMixConfig;
+    }
+
+    private float stabilizeDarkMain(float mainLux, float fastEscapeLux, boolean verboseLog) {
         long now = SystemClock.elapsedRealtime();
         float stabilized;
         synchronized (mLowLuxLock) {
-            stabilized = BrightnessMath.stabilizeDarkRoomMainLux(mLowLuxState, mainLux, now);
+            stabilized = BrightnessMath.stabilizeDarkRoomMainLux(mLowLuxState, mainLux, now, fastEscapeLux);
         }
         if (!Float.isNaN(stabilized) && Math.abs(stabilized - mainLux) >= 0.75f) {
             if (mLastLowLuxCountMs == 0L || (now - mLastLowLuxCountMs) >= BURST_COALESCE_SLOW_MS) {
@@ -788,8 +806,32 @@ public class AutoBrightnessModule extends XposedModule {
                     return auxLux;
                 }
 
-                float effectiveMain = lowLuxStabilizer
-                        ? stabilizeDarkMain(rawMainLux, cfg.verboseLog)
+                BrightnessMath.DarkMixConfig mixCfg = resolveDarkMixConfig(cfg.darkMixRaw);
+
+                // Dark-room MAIN + AUX cross-sensor mixer: neutralizes face-reflection positive feedback
+                if (lowLuxStabilizer && !disableAux && !Float.isNaN(auxLux) && auxLux >= 0f) {
+                    float mixed = BrightnessMath.computeDarkRoomMixedLux(rawMainLux, auxLux, mixCfg);
+                    if (!Float.isNaN(mixed) && Math.abs(mixed - rawMainLux) >= 0.05f) {
+                        resetLowLuxState();
+                        mLastAuxEmaLux = mixed;
+                        long now = SystemClock.elapsedRealtime();
+                        if (mLastLowLuxCountMs == 0L || (now - mLastLowLuxCountMs) >= BURST_COALESCE_FAST_MS) {
+                            mLastLowLuxCountMs = now;
+                            int n = smoothedAuxSensor.incrementAndGet();
+                            if (cfg.verboseLog) {
+                                note(Log.INFO, String.format(Locale.US,
+                                        "GUARD sensor-mix MAIN=%.1f AUX=%.1f -> %.1f (w=%d%%, aux<=%.0f, break>=%.0f) #%d",
+                                        rawMainLux, auxLux, mixed,
+                                        mixCfg.mainWeightPct, mixCfg.auxDarkCeilingLux, mixCfg.reflectionBreakoutLux, n));
+                            }
+                            maybeLogCompactStats(false);
+                        }
+                        return mixed;
+                    }
+                }
+
+                float effectiveMain = (lowLuxStabilizer && (disableAux || Float.isNaN(auxLux) || auxLux < 0f))
+                        ? stabilizeDarkMain(rawMainLux, mixCfg.reflectionBreakoutLux, cfg.verboseLog)
                         : rawMainLux;
                 if (!lowLuxStabilizer) {
                     resetLowLuxState();
@@ -1051,6 +1093,7 @@ public class AutoBrightnessModule extends XposedModule {
                 readFloatWithChannel("pref_custom_min_nit", PROP_CUSTOM_MIN_NIT, 0f, 0f, BrightnessMath.MAX_CUSTOM_FLOOR_NIT, preferRemote),
                 readBoolWithChannel("pref_dual_sensor_guard", PROP_DUAL_SENSOR_GUARD, true, preferRemote),
                 readBoolWithChannel("pref_low_lux_stabilizer", PROP_LOW_LUX_STABILIZER, true, preferRemote),
+                readStringWithChannel("pref_dark_mix_config", PROP_DARK_MIX_CONFIG, "15,5,75", preferRemote),
                 readBoolWithChannel("pref_disable_main_sensor", PROP_DISABLE_MAIN_SENSOR, false, preferRemote),
                 readBoolWithChannel("pref_disable_aux_sensor", PROP_DISABLE_AUX_SENSOR, false, preferRemote),
                 readBoolWithChannel("pref_disable_pwm_sensor", PROP_DISABLE_PWM_SENSOR, false, preferRemote),

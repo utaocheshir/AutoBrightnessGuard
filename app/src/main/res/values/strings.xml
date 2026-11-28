@@ -123,8 +123,19 @@
     <string name="pref_custom_floor_value">Minimum: %1$.1f nits (Unconditional)</string>
     <string name="pref_dual_sensor_title">[Hook #5] Dual 360° Aux Sensor Smoother</string>
     <string name="pref_dual_sensor_desc">Smoothly blends and EMA-filters indoor rear-sensor spikes (&gt;10 lx &amp; &gt;1.15x) in calculateAuxLux(). Also backs MAIN/AUX switches on Overview.</string>
-    <string name="pref_low_lux_stabilizer_title">[Hook #5] Dark-Room MAIN Stabilizer</string>
-    <string name="pref_low_lux_stabilizer_desc">Locks out dark-room (&lt;=20 lx) MAIN sensor swings (±5 lx deadband + 2.5s hold) caused by black/white OLED content scrolling, while keeping instant response to room lights.</string>
+    <string name="pref_low_lux_stabilizer_title">[Hook #5] Dark-Room Sensor Mixer (MAIN + AUX)</string>
+    <string name="pref_low_lux_stabilizer_desc">Cross-mixes front MAIN and rear AUX in darkness instead of ColorOS\'s max(MAIN, AUX), preventing bright-screen face reflection from snowballing brightness. Adjust ratios live below.</string>
+    <string name="dark_mix_preset_aux_only">0% (AUX)</string>
+    <string name="dark_mix_preset_balanced">15% Bal</string>
+    <string name="dark_mix_preset_medium">35% Mix</string>
+    <string name="dark_mix_preset_equal">50 / 50</string>
+    <string name="dark_mix_main_weight_fmt">Front MAIN share in darkness: %1$d%% (Rear AUX: %2$d%%)</string>
+    <string name="dark_mix_main_weight_desc">0%% trusts rear AUX only in darkness (zero face reflection); 100%% passes full front MAIN.</string>
+    <string name="dark_mix_aux_ceiling_fmt">AUX darkness threshold: ≤ %1$d lx</string>
+    <string name="dark_mix_aux_ceiling_desc">While rear AUX stays at or below this lux (plus a smooth +10 lx fade band), dark mixing applies.</string>
+    <string name="dark_mix_breakout_fmt">MAIN bright-room breakout: ≥ %1$d lx</string>
+    <string name="dark_mix_breakout_desc">Immediately exits dark mode when front MAIN exceeds this ceiling (real bright room even if AUX is covered).</string>
+    <string name="dark_mix_formula_fmt">Mix = %1$d%%·MAIN + %2$d%%·AUX (when AUX ≤ %3$d lx, breakout MAIN ≥ %4$d lx)</string>
     <string name="settings_overview_hooks_hint">Note: Hook #6 (Custom 7-Point Brightness Curve) and Hook #7 (PWM Sensor Kill-Switch, plus MAIN/AUX toggles for Hook #5) are located on the Overview tab.</string>
     <string name="pref_verbose_log_title">Verbose Debug Logging</string>
     <string name="pref_verbose_log_desc">Log periodic post-processing &amp; stability guard hits in Vector / LSPosed / logcat.</string>
@@ -222,7 +233,7 @@
     <!-- FAQ & Changelog Tab -->
     <string name="faq_title">FAQ &amp; Changelog</string>
     <string name="faq_q0">What is new in version 1.5.2?</string>
-    <string name="faq_a0">1. Dark-Room MAIN Stabilizer [Hook #5]: locks out &lt;=20 lx under-display MAIN sensor fluctuations caused by scrolling black/white OLED pages (±5 lx / 45% hysteresis deadband + 2.5s sustained-change hold + smooth EMA), stopping both high_pwm_rgb glare spikes (PWM ON) and over-subtraction dips on white backgrounds (PWM OFF) while still reacting immediately when room lights turn on.\n2. Quiet Telemetry Logs: reduced routine GUARD_STATS snapshots from every 60s to every 15 minutes (3 min in Verbose mode, 60s cooldown on back-to-back reset blocks, and 60-min heartbeat re-emit) so module logs stay clean and easy to read.</string>
+    <string name="faq_a0">1. Dark-Room Sensor Mixer [Hook #5]: cross-mixes front MAIN and rear AUX in darkness with live sliders for MAIN/AUX ratio (0–100%%), AUX darkness ceiling (1–25 lx), and MAIN breakout threshold (20–150 lx), stopping face-reflection brightness loops on custom curves.\n2. Quiet Telemetry Logs: reduced routine GUARD_STATS snapshots from every 60s to every 15 minutes (3 min in Verbose mode, 60s cooldown on back-to-back reset blocks, and 60-min heartbeat re-emit) so module logs stay clean and easy to read.</string>
     <string name="faq_q1">What is the OxygenOS / ColorOS auto-brightness bug?</string>
     <string name="faq_a1">On OnePlus / OPPO devices (OxygenOS / ColorOS 12–17), OplusAutomaticBrightnessController schedules an AlarmManager timer (usually 10 minutes) when the screen turns off. When triggered, resetAutoBrightness() (or resetAutoBrightness(1) with DragOpt on ColorOS 17) and OplusBrightnessAmbientAdapter.resetAmbientAdapter("AutoReset") erase your learned brightness curve.</string>
     <string name="faq_q2">How do Vector Framework and KSUN + SUSFS work together?</string>
@@ -247,7 +258,7 @@
     <string name="hook_guide_4_desc">Dual sub-hook: 4a disables hidden 20-minute progressive dimming in dark rooms; 4b enforces either an automatic 8.5 nit night floor (auto-brightness only, paused while dragging the slider) or an unconditional 1–150 nit manual floor across all apps. Controlled in Settings [Hook #4].</string>
     <string name="hook_guide_5_title">360° Aux Sensor Balancer &amp; MAIN/AUX Switches</string>
     <string name="hook_guide_5_method">LuxEvent$LuxEventResult.calculateAuxLux(float, float, ...)</string>
-    <string name="hook_guide_5_desc">Suppresses dark-room (&lt;=20 lx) MAIN sensor content oscillation via hysteresis (±5 lx / 45%) + 2.5s confirmation hold, smooths indoor rear spikes (&gt;10 lx &amp; &gt;1.15x via 60% blend + 0.35 EMA below 200 lx), and executes Overview MAIN/AUX switches. Controlled in Settings [Hook #5] &amp; Overview.</string>
+    <string name="hook_guide_5_desc">Mixes front MAIN and rear AUX in darkness using live user ratios (0–100%% MAIN weight, AUX dark ceiling, and MAIN breakout threshold) to stop face-reflection spikes, smooths indoor rear spikes (&gt;10 lx &amp; &gt;1.15x via 60% blend + 0.35 EMA below 200 lx), and executes Overview MAIN/AUX switches. Controlled in Settings [Hook #5] &amp; Overview.</string>
     <string name="hook_guide_6_title">Live Custom 7-Point Curve Override</string>
     <string name="hook_guide_6_method">OplusDisplayBrightnessModel.getValueByCurve(String, float)</string>
     <string name="hook_guide_6_desc">Samples the device\'s real stock ROM spline (STOCK_CURVE), and, when Custom Curve is enabled, substitutes your 7-point log-lux to nit curve (0–10,000 lx) in real time without reboot; above 10,000 lx yields to stock HBM/sunlight peak if higher. Controlled on Overview → Curve Editor.</string>
@@ -257,8 +268,8 @@
     <string name="changelog_title">Version History (Changelog)</string>
     <string name="changelog_hide">Hide version history</string>
     <string name="changelog_show">Tap to expand (1.1 – 1.5.2)</string>
-    <string name="changelog_v152_title">v1.5.2 (Dark-Room MAIN Stabilizer &amp; Quiet GUARD_STATS Logs)</string>
-    <string name="changelog_v152_body">• Dark-Room MAIN Stabilizer [Hook #5]: suppresses &lt;=20 lx under-display MAIN oscillation during black/white OLED page scrolling (±5 lx / 45% deadband + 2.5s sustained-change hold + EMA convergence), stopping both glare jumps (PWM ON) and white-background dimming dips (PWM OFF).\n• Less Log Noise: routine GUARD_STATS interval raised from 60s to 15 minutes (3 min in Verbose mode, 60s reset-block coalescing, 60-min heartbeat) to prevent log flooding.</string>
+    <string name="changelog_v152_title">v1.5.2 (Dark-Room Sensor Mixer &amp; Quiet GUARD_STATS Logs)</string>
+    <string name="changelog_v152_body">• Dark-Room Sensor Mixer [Hook #5]: replaces ColorOS\'s max(MAIN, AUX) in darkness with a live MAIN + AUX mixer (presets + sliders for MAIN%%, AUX dark threshold, and MAIN breakout ceiling) to stop face-reflection brightness spirals.\n• Less Log Noise: routine GUARD_STATS interval raised from 60s to 15 minutes (3 min in Verbose mode, 60s reset-block coalescing, 60-min heartbeat) to prevent log flooding.</string>
     <string name="changelog_v151_title">v1.5.1 (Hook #7 Proximity Fix, Hidden Manager &amp; Dialer Entry)</string>
     <string name="changelog_v151_body">• Hook #7 Call-Proximity Fix: filtered out TYPE_PROXIMITY (tcs3720 Proximity Sensor Wakeup) and Wise_RGB, expanded handle cache to 4096 (covering 0x06a5) — stops dim-room bright-content brightness spikes safely.\n• Hidden/Parasitic Manager Launch: Tools → Open supports BugreportWarningActivity (Vector/LSPosed LAUNCH_MANAGER) + secret code fallbacks.\n• Safe App Icon Hiding: separated launcher alias from MainActivity (added MODULE_SETTINGS &amp; dialer code *#*#224#*#* + automatic migration from 1.5.0).\n• Localized Changelog: full Version History now adapts to English, Russian, and Ukrainian.</string>
     <string name="changelog_v150_title">v1.5.0 (Vector Framework, 7-Hook Engine &amp; Stats)</string>

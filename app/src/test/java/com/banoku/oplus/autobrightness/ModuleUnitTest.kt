@@ -28,6 +28,7 @@ class ModuleUnitTest {
         assertEquals("persist.autobrightness.custom_min_nit", AutoBrightnessModule.PROP_CUSTOM_MIN_NIT)
         assertEquals("persist.autobrightness.dual_sensor_guard", AutoBrightnessModule.PROP_DUAL_SENSOR_GUARD)
         assertEquals("persist.autobrightness.low_lux_stabilizer", AutoBrightnessModule.PROP_LOW_LUX_STABILIZER)
+        assertEquals("persist.autobrightness.dark_mix", AutoBrightnessModule.PROP_DARK_MIX_CONFIG)
         assertEquals("persist.autobrightness.disable_main_sensor", AutoBrightnessModule.PROP_DISABLE_MAIN_SENSOR)
         assertEquals("persist.autobrightness.disable_aux_sensor", AutoBrightnessModule.PROP_DISABLE_AUX_SENSOR)
         assertEquals("persist.autobrightness.disable_pwm_sensor", AutoBrightnessModule.PROP_DISABLE_PWM_SENSOR)
@@ -228,6 +229,43 @@ class ModuleUnitTest {
         // 6. Session timeout after >20s screen sleep re-anchors cleanly to current dark level
         assertEquals(2.0f, BrightnessMath.stabilizeDarkRoomMainLux(state, 2.0f, 100_000L), 0.01f)
         assertEquals(6.0f, BrightnessMath.stabilizeDarkRoomMainLux(state, 6.0f, 125_000L), 0.01f)
+    }
+
+    @Test
+    fun darkRoomSensorMixerCheck() {
+        // Default config: 15% MAIN, AUX <= 5 lx, breakout >= 75 lx
+        val defCfg = BrightnessMath.parseDarkMixConfig("")
+        assertEquals(15, defCfg.mainWeightPct)
+        assertEquals(5.0f, defCfg.auxDarkCeilingLux, 0.01f)
+        assertEquals(75.0f, defCfg.reflectionBreakoutLux, 0.01f)
+
+        val encoded = BrightnessMath.serializeDarkMixConfig(35, 8.0f, 90.0f)
+        assertEquals("35,8,90", encoded)
+        val parsed = BrightnessMath.parseDarkMixConfig(encoded)
+        assertEquals(35, parsed.mainWeightPct)
+        assertEquals(8.0f, parsed.auxDarkCeilingLux, 0.01f)
+        assertEquals(90.0f, parsed.reflectionBreakoutLux, 0.01f)
+
+        // 0% MAIN (100% AUX) stops face-reflection loop completely in dark room
+        val auxOnlyCfg = BrightnessMath.DarkMixConfig(0, 6f, 75f)
+        assertEquals(0.5f, BrightnessMath.computeDarkRoomMixedLux(24.0f, 0.5f, auxOnlyCfg), 0.01f)
+
+        // 15% MAIN + 85% AUX: 20 lx face reflection + 0 lx rear -> 3.0 lx
+        assertEquals(3.0f, BrightnessMath.computeDarkRoomMixedLux(20.0f, 0.0f, defCfg), 0.01f)
+
+        // 50/50 ratio: 20 lx MAIN + 2 lx AUX -> 11.0 lx
+        val halfCfg = BrightnessMath.DarkMixConfig(50, 10f, 100f)
+        assertEquals(11.0f, BrightnessMath.computeDarkRoomMixedLux(20.0f, 2.0f, halfCfg), 0.01f)
+
+        // Smooth ramp across [auxDarkCeiling .. auxDarkCeiling + 10 lx]:
+        // at aux = 10 (halfway through 5..15) with 0% base -> 50% weight -> (20 + 10) / 2 = 15 lx
+        assertEquals(15.0f, BrightnessMath.computeDarkRoomMixedLux(20.0f, 10.0f, BrightnessMath.DarkMixConfig(0, 5f, 75f)), 0.01f)
+        // at aux >= 15 -> 100% MAIN
+        assertEquals(20.0f, BrightnessMath.computeDarkRoomMixedLux(20.0f, 15.0f, BrightnessMath.DarkMixConfig(0, 5f, 75f)), 0.01f)
+
+        // Bright room breakout (>= reflectionBreakoutLux) exits immediately even if AUX is covered (0 lx)
+        assertEquals(75.0f, BrightnessMath.computeDarkRoomMixedLux(75.0f, 0.0f, defCfg), 0.01f)
+        assertEquals(120.0f, BrightnessMath.computeDarkRoomMixedLux(120.0f, 0.0f, auxOnlyCfg), 0.01f)
     }
 
     @Test

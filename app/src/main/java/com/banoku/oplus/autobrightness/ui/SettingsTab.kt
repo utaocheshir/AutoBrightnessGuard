@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.banoku.oplus.autobrightness.AppEntryReceiver
 import com.banoku.oplus.autobrightness.AutoBrightnessModule
+import com.banoku.oplus.autobrightness.BrightnessMath
 import com.banoku.oplus.autobrightness.R
 import com.banoku.oplus.autobrightness.ui.theme.AppTheme
 import com.banoku.oplus.autobrightness.util.LocaleHelper
@@ -107,6 +109,12 @@ fun SettingsTabContent(
     }
     var dualSensorGuard by remember { mutableStateOf(prefs.getBoolean("pref_dual_sensor_guard", true)) }
     var lowLuxStabilizer by remember { mutableStateOf(prefs.getBoolean("pref_low_lux_stabilizer", true)) }
+    val initialDarkMix = remember {
+        BrightnessMath.parseDarkMixConfig(prefs.getString("pref_dark_mix_config", ""))
+    }
+    var darkMixMainPct by remember { mutableIntStateOf(initialDarkMix.mainWeightPct) }
+    var darkMixAuxMax by remember { mutableIntStateOf(initialDarkMix.auxDarkCeilingLux.roundToInt()) }
+    var darkMixBreakout by remember { mutableIntStateOf(initialDarkMix.reflectionBreakoutLux.roundToInt()) }
 
     var isIconHidden by remember {
         val comp = AppEntryReceiver.launcherAliasComponent(context)
@@ -417,21 +425,241 @@ fun SettingsTabContent(
                 )
             }
 
+            // Dark-Room MAIN + AUX Sensor Mixer Card (Hook #5)
             item {
-                SettingSwitchCard(
-                    title = stringResource(R.string.pref_low_lux_stabilizer_title),
-                    desc = stringResource(R.string.pref_low_lux_stabilizer_desc),
-                    osBadge = stringResource(R.string.os_tag_16_17),
-                    checked = lowLuxStabilizer,
-                    testTag = "switch_low_lux_stabilizer",
-                    onCheckedChange = { newState ->
-                        lowLuxStabilizer = newState
-                        scope.launch {
-                            XposedBridgeClient.syncBoolean(prefs, "pref_low_lux_stabilizer", AutoBrightnessModule.PROP_LOW_LUX_STABILIZER, newState)
-                        }
-                        Toast.makeText(context, toastApplied, Toast.LENGTH_SHORT).show()
-                    }
+                val mixPresets = listOf(
+                    Triple(stringResource(R.string.dark_mix_preset_aux_only), Triple(0, 6, 75), "dark_mix_preset_0"),
+                    Triple(stringResource(R.string.dark_mix_preset_balanced), Triple(15, 5, 75), "dark_mix_preset_15"),
+                    Triple(stringResource(R.string.dark_mix_preset_medium), Triple(35, 8, 90), "dark_mix_preset_35"),
+                    Triple(stringResource(R.string.dark_mix_preset_equal), Triple(50, 10, 100), "dark_mix_preset_50")
                 )
+
+                fun pushDarkMixConfig(mainPct: Int, auxMax: Int, breakout: Int) {
+                    val encoded = BrightnessMath.serializeDarkMixConfig(mainPct, auxMax.toFloat(), breakout.toFloat())
+                    scope.launch {
+                        XposedBridgeClient.syncString(
+                            prefs,
+                            "pref_dark_mix_config",
+                            AutoBrightnessModule.PROP_DARK_MIX_CONFIG,
+                            encoded
+                        )
+                    }
+                    Toast.makeText(context, toastApplied, Toast.LENGTH_SHORT).show()
+                }
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dark_mix_card"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.pref_low_lux_stabilizer_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                OsCompatibilityBadge(stringResource(R.string.os_tag_16_17))
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = stringResource(R.string.pref_low_lux_stabilizer_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(12.dp))
+
+                            Switch(
+                                checked = lowLuxStabilizer,
+                                onCheckedChange = { newState ->
+                                    lowLuxStabilizer = newState
+                                    scope.launch {
+                                        XposedBridgeClient.syncBoolean(
+                                            prefs,
+                                            "pref_low_lux_stabilizer",
+                                            AutoBrightnessModule.PROP_LOW_LUX_STABILIZER,
+                                            newState
+                                        )
+                                    }
+                                    Toast.makeText(context, toastApplied, Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.testTag("switch_low_lux_stabilizer")
+                            )
+                        }
+
+                        AnimatedVisibility(visible = lowLuxStabilizer) {
+                            Column(
+                                modifier = Modifier.padding(top = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+                                // Quick ratio presets
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    mixPresets.forEach { (label, values, tag) ->
+                                        val isSelected = darkMixMainPct == values.first &&
+                                            darkMixAuxMax == values.second &&
+                                            darkMixBreakout == values.third
+                                        Surface(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    darkMixMainPct = values.first
+                                                    darkMixAuxMax = values.second
+                                                    darkMixBreakout = values.third
+                                                    pushDarkMixConfig(values.first, values.second, values.third)
+                                                }
+                                                .testTag(tag),
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (isSelected) {
+                                                colors.accentCyan.copy(alpha = 0.2f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
+                                            },
+                                            border = BorderStroke(
+                                                width = if (isSelected) 1.5.dp else 1.dp,
+                                                color = if (isSelected) colors.accentCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                            )
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 4.dp, vertical = 10.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (isSelected) colors.accentCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Slider 1: Front MAIN share (0%..100%)
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.dark_mix_main_weight_fmt, darkMixMainPct, 100 - darkMixMainPct),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.accentCyan
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.dark_mix_main_weight_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                    )
+                                    Slider(
+                                        value = darkMixMainPct.toFloat(),
+                                        onValueChange = { v ->
+                                            darkMixMainPct = ((v / 5f).roundToInt() * 5).coerceIn(0, 100)
+                                        },
+                                        onValueChangeFinished = {
+                                            pushDarkMixConfig(darkMixMainPct, darkMixAuxMax, darkMixBreakout)
+                                        },
+                                        valueRange = 0f..100f,
+                                        modifier = Modifier.testTag("slider_dark_mix_main_pct")
+                                    )
+                                }
+
+                                // Slider 2: Rear AUX darkness ceiling (1..25 lx)
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.dark_mix_aux_ceiling_fmt, darkMixAuxMax),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.accentGreen
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.dark_mix_aux_ceiling_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                    )
+                                    Slider(
+                                        value = darkMixAuxMax.toFloat(),
+                                        onValueChange = { v ->
+                                            darkMixAuxMax = v.roundToInt().coerceIn(1, 25)
+                                        },
+                                        onValueChangeFinished = {
+                                            pushDarkMixConfig(darkMixMainPct, darkMixAuxMax, darkMixBreakout)
+                                        },
+                                        valueRange = 1f..25f,
+                                        modifier = Modifier.testTag("slider_dark_mix_aux_max")
+                                    )
+                                }
+
+                                // Slider 3: Front MAIN bright-room breakout (20..150 lx)
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.dark_mix_breakout_fmt, darkMixBreakout),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.accentAmber
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.dark_mix_breakout_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                    )
+                                    Slider(
+                                        value = darkMixBreakout.toFloat(),
+                                        onValueChange = { v ->
+                                            darkMixBreakout = ((v / 5f).roundToInt() * 5).coerceIn(20, 150)
+                                        },
+                                        onValueChangeFinished = {
+                                            pushDarkMixConfig(darkMixMainPct, darkMixAuxMax, darkMixBreakout)
+                                        },
+                                        valueRange = 20f..150f,
+                                        modifier = Modifier.testTag("slider_dark_mix_breakout")
+                                    )
+                                }
+
+                                // Live formula preview pill
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.dark_mix_formula_fmt,
+                                            darkMixMainPct,
+                                            100 - darkMixMainPct,
+                                            darkMixAuxMax,
+                                            darkMixBreakout
+                                        ),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             item {
