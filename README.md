@@ -35,7 +35,7 @@ In OxygenOS and ColorOS 12–17:
 2. **Hook #2 — Ambient Adapter Reset Guard:** Blocks `OplusBrightnessAmbientAdapter.resetAmbientAdapter(String)` on `AutoReset` / sleep alarms while preserving live light adaptation.
 3. **Hook #3 — Steady-Light Anti-Drift:** Suppresses background `handleStableForceChange` and `handleSmallChangeAnimating` micro-drift updates under constant lighting.
 4. **Hook #4 — Night Floor & DarkEnv Guard (`4a + 4b`):** Skips hidden 20-min dark-room dimming (`OplusFeatureDarkEnvReduceBrightness`) and enforces either Auto `8.5 nits` or an unconditional `1–150 nits` custom floor (`convertNitToBrightness`).
-5. **Hook #5 — Dual 360° Aux Smoother & Dark-Room MAIN Stabilizer:** Locks out dark-room (`<=20 lx`) `MAIN` sensor oscillation (`±5 lx` / `45%` deadband + `2.5s` sustained hold) during black/white OLED scrolling, smooths indoor rear spikes (`>10 lx` & `>1.15x` via 60% blend + 0.35 EMA), and executes `MAIN`/`AUX` kill-switches.
+5. **Hook #5 & HAL Dark-Room Mixer (`MAIN + AUX`):** Cross-mixes front `MAIN` and rear `AUX` directly at the `SensorEventQueue` HAL event boundary using live sliders (`MAIN%` weight `0–100%`, `AUX` dark ceiling `1–25 lx`, `MAIN` breakout `20–150 lx`) to stop face-reflection brightness spirals on steep curves, smooths indoor rear spikes (`>10 lx` & `>1.15x` via 60% blend + 0.35 EMA), and executes `MAIN`/`AUX` kill-switches.
 6. **Hook #6 — Live Custom 7-Point Curve:** Substitutes your custom lux→nit curve (`0–10,000 lx`) in `OplusDisplayBrightnessModel.getValueByCurve("", lux)` and samples the stock ROM spline (`STOCK_CURVE`).
 7. **Hook #7 — Under-Display PWM Sensor Switch:** Strictly filters and drops `qti.sensor.high_pwm_rgb` event streams in `SystemSensorManager$SensorEventQueue` (explicitly excluding `tcs3720 Proximity` & `Wise_RGB`, caching handles up to 4096) to stop dim-room bright-content glare spikes without affecting calls.
 - **Zero-Root Vector IPC + SystemProperties Fallback:** Native **Vector Framework (LibXposed API 102)** `RemotePreferences` syncs settings instantly without `su`, while keeping `persist.autobrightness.*` fallback for legacy LSPosed forks.
@@ -43,7 +43,7 @@ In OxygenOS and ColorOS 12–17:
 
 ### ✨ Companion App Features
 - **Overview (v1.5.2):** Unified Module Status & Protection Statistics card (`7/7` hook verification + live counters), toggleable `MAIN`, `AUX`, and `PWM • #7` (`high_pwm_rgb`) sensors, exact 12-bit ColorOS 17 nit readout (`%` & `nits`), and custom 7-point curve editor with `.json` profiles.
-- **Settings & Stealth Entry:** Numbered controls (`[Hook #1]`..`[Hook #5]`, `[Hooks #1–2]`, plus Dark-Room `MAIN` Stabilizer), safe launcher-icon hiding via `<activity-alias>` (`MODULE_SETTINGS` in Vector/LSPosed + dialer secret code `*#*#224#*#*`).
+- **Settings & Stealth Entry:** Numbered controls (`[Hook #1]`..`[Hook #5]`, `[Hooks #1–2]`, plus live Dark-Room `MAIN + AUX` Mixer presets & sliders), safe launcher-icon hiding via `<activity-alias>` (`MODULE_SETTINGS` in Vector/LSPosed + dialer secret code `*#*#224#*#*`).
 - **Live Logs & Tools:** Root log reader with chronological merge (Vector + disk log + logcat), hidden/parasitic Vector & LSPosed Manager launcher (`BugreportWarningActivity` + `LAUNCH_MANAGER`), Quick Soft Reboot (`killall system_server`), in-app APK updater, and collapsible diagnostic commands.
 - **FAQ:** Detailed **7-Hook Reference Guide** explaining every hook and its target method, plus fully localized Changelog (EN / RU / UK).
 
@@ -85,7 +85,7 @@ Expected output upon successful block:
 2. **Хук #2 — Защита Ambient Adapter:** блокирует `OplusBrightnessAmbientAdapter.resetAmbientAdapter(String)` при `AutoReset` и срабатывании будильника.
 3. **Хук #3 — Анти-дрейф в покое:** подавляет фоновые микроподстройки `handleStableForceChange` и `handleSmallChangeAnimating` при ровном освещении.
 4. **Хук #4 — Ночной минимум и DarkEnv Guard (`4a + 4b`):** отключает 20-минутное затемнение в темноте (`OplusFeatureDarkEnvReduceBrightness`) и удерживает Авто-порог `8.5 нит` или ручной безусловный пол `1–150 нит` (`convertNitToBrightness`).
-5. **Хук #5 — Балансировщик 360° Aux + Стабилизатор `MAIN` в темноте:** подавляет колебания фронтального датчика в темноте (`<=20 lx`) при скролле чёрно-белого контента (гистерезис `±5 lx` / `45%` + удержание `2.5 сек`), сглаживает скачки тылового датчика (`>10 lx` и `>1.15x`: 60% + EMA 0.35) и обслуживает выключатели `MAIN`/`AUX`.
+5. **Хук #5 и HAL-микшер темноты (`MAIN + AUX`):** в темноте смешивает передний `MAIN` и тыловой `AUX` напрямую на уровне событий `SensorEventQueue` по вашим ползункам (доля `MAIN` `0–100%`, порог темноты `AUX` `1–25 lx`, пробой `MAIN` `20–150 lx`), не давая отсвету экрана от лица разгонять яркость; в помещении сглаживает скачки тылового датчика (`>10 lx` и `>1.15x`: 60% + EMA 0.35) и обслуживает выключатели `MAIN`/`AUX`.
 6. **Хук #6 — Живая пользовательская кривая:** подменяет кривую в `OplusDisplayBrightnessModel.getValueByCurve("", lux)` по 7 точкам (`0–10 000 lx`) и считывает реальную штатную кривую `STOCK_CURVE`.
 7. **Хук #7 — Выключатель подэкранного PWM-датчика:** точечно отсекает поток `qti.sensor.high_pwm_rgb` в `SystemSensorManager$SensorEventQueue` (полностью исключая `tcs3720 Proximity` и `Wise_RGB`, с кэшем хэндлов до 4096), убирая всплески яркости на белом контенте в темноте без влияния на датчик приближения при звонке.
 - **Zero-Root Vector IPC и SystemProperties:** нативный **Vector Framework (LibXposed API 102)** синхронизирует настройки мгновенно без `su` через `RemotePreferences`, с полным резервом через `persist.autobrightness.*` для LSPosed.
@@ -93,7 +93,7 @@ Expected output upon successful block:
 
 ### ✨ Возможности приложения-компаньона
 - **Обзор (v1.5.2):** объединённая карточка статуса (`7/7` хуков) и статистики защиты, раздельное отключение `MAIN`, `AUX` и `PWM • #7`, точный вывод яркости (`%` и `нит` с поддержкой шкалы `6..4095` и HBM в ColorOS 17), а также 7-точечный редактор профилей кривой (`.json`).
-- **Настройки и скрытый доступ:** пронумерованные переключатели (`[Хук #1]`..`[Хук #5]`, `[Хуки #1–2]` + Стабилизатор `MAIN` в темноте), безопасное скрытие иконки через `<activity-alias>` (открытие из Vector/LSPosed `MODULE_SETTINGS` и по коду **`*#*#224#*#*`** в звонилке).
+- **Настройки и скрытый доступ:** пронумерованные переключатели (`[Хук #1]`..`[Хук #5]`, `[Хуки #1–2]` + микшер `MAIN + AUX` в темноте с пресетами и ползунками), безопасное скрытие иконки через `<activity-alias>` (открытие из Vector/LSPosed `MODULE_SETTINGS` и по коду **`*#*#224#*#*`** в звонилке).
 - **Логи и Инструменты:** склейка журналов Vector + дискового лога + logcat, запуск скрытого/паразитического Vector и LSPosed Manager (`BugreportWarningActivity` + `LAUNCH_MANAGER`), кнопка **Soft Reboot**, встроенный автоустановщик обновлений APK и сворачиваемые команды терминала.
 - **Справка:** подробный **справочник всех 7 хуков** с описанием методов и полностью переведённая история версий (RU / EN / UK).
 
@@ -138,14 +138,14 @@ su -c "logcat -d -s AutoBrightnessGuard"
 2. **Хук #2 — Захист Ambient Adapter:** блокує `OplusBrightnessAmbientAdapter.resetAmbientAdapter(String)` під час `AutoReset` та будильників сну.
 3. **Хук #3 — Анти-дрейф у спокої:** пригнічує фонові мікропідлаштування `handleStableForceChange` та `handleSmallChangeAnimating` при рівному освітленні.
 4. **Хук #4 — Нічний мінімум і DarkEnv Guard (`4a + 4b`):** вимикає 20-хвилинне затемнення в темряві та утримує Авто `8.5 ніт` або безумовний поріг `1–150 ніт` (`convertNitToBrightness`).
-5. **Хук #5 — Балансувальник 360° Aux + Стабілізатор `MAIN` у темряві:** пригнічує коливання фронтального датчика в темряві (`<=20 lx`) під час скролу чорно-білого контенту (гістерезис `±5 lx` / `45%` + утримання `2.5 сек`), згладжує стрибки тилового датчика (`>10 lx` і `>1.15x`) та обслуговує вимикачі `MAIN`/`AUX`.
+5. **Хук #5 і HAL-мікшер темряви (`MAIN + AUX`):** у темряві змішує передній `MAIN` і тиловий `AUX` напряму на рівні подій `SensorEventQueue` за вашими повзунками (частка `MAIN` `0–100%`, поріг темряви `AUX` `1–25 lx`, пробій `MAIN` `20–150 lx`), не даючи відсвіту екрана від обличчя розганяти яскравість; у приміщенні згладжує стрибки тилового датчика (`>10 lx` і `>1.15x`) та обслуговує вимикачі `MAIN`/`AUX`.
 6. **Хук #6 — Жива користувацька крива:** підмінює криву в `OplusDisplayBrightnessModel.getValueByCurve("", lux)` за 7 точками (`0–10 000 lx`) і зчитує штатну `STOCK_CURVE`.
 7. **Хук #7 — Вимикач підекранного PWM-датчика:** точково відсікає потік `qti.sensor.high_pwm_rgb` у `SystemSensorManager$SensorEventQueue` (не зачіпаючи `tcs3720 Proximity` та `Wise_RGB`, з кешем хендлів до 4096) — без шкоди для датчика наближення під час дзвінка.
 - **Zero-Root Vector IPC і SystemProperties:** нативний **Vector Framework (LibXposed API 102)** синхронізує налаштування миттєво без `su` через `RemotePreferences` із резервом `persist.autobrightness.*` для LSPosed.
 
 ### ✨ Можливості додатка-компаньйона
 - **Огляд (v1.5.2):** об'єднана картка статусу (`7/7` хуків) і статистики, вимикачі датчиків `MAIN`, `AUX`, `PWM • #7`, точний вивід яскравості (`%` і `ніт`) та 7-точковий редактор профілів кривої (`.json`).
-- **Налаштування та прихований доступ:** пронумеровані перемикачі (`[Хук #1]`..`[Хук #5]`, `[Хуки #1–2]` + Стабілізатор `MAIN` у темряві), безпечне приховування ярлика (`MODULE_SETTINGS` + код **`*#*#224#*#*`** у дзвонилці).
+- **Налаштування та прихований доступ:** пронумеровані перемикачі (`[Хук #1]`..`[Хук #5]`, `[Хуки #1–2]` + мікшер `MAIN + AUX` у темряві з пресетами й повзунками), безпечне приховування ярлика (`MODULE_SETTINGS` + код **`*#*#224#*#*`** у дзвонилці).
 - **Логи, Інструменти і Довідка:** журнал із дисковим буфером `/data/system/autobrightness_guard.log`, запуск прихованого Vector/LSPosed (`BugreportWarningActivity`), Soft Reboot, автооновлення APK, довідник усіх 7 хуків та локалізована історія версій (UK / RU / EN).
 
 ### 🚀 Встановлення

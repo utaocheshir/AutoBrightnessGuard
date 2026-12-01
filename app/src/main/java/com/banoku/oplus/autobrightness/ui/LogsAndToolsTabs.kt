@@ -50,9 +50,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -72,6 +74,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.banoku.oplus.autobrightness.BuildConfig
@@ -181,27 +184,39 @@ fun LogsTabContent(
                 Text(
                     text = stringResource(R.string.logs_title),
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
+                    OutlinedIconButton(
                         onClick = {
                             val allLogText = logs.joinToString("\n") { "[${it.type}] ${it.time} ${it.message}" }
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             clipboard.setPrimaryClip(ClipData.newPlainText("Module Logs", allLogText))
                             Toast.makeText(context, logsCopied, Toast.LENGTH_SHORT).show()
                         },
-                        modifier = Modifier.testTag("copy_all_logs_button")
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("copy_all_logs_button"),
+                        colors = IconButtonDefaults.outlinedIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = colors.accentCyan
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                     ) {
                         Icon(
                             Icons.Default.ContentCopy,
                             contentDescription = stringResource(R.string.logs_copy_desc),
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
 
-                    OutlinedButton(
+                    OutlinedIconButton(
                         onClick = {
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
@@ -210,12 +225,19 @@ fun LogsTabContent(
                             }
                             context.startActivity(Intent.createChooser(shareIntent, shareChooserTitle))
                         },
-                        modifier = Modifier.testTag("share_logs_button")
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("share_logs_button"),
+                        colors = IconButtonDefaults.outlinedIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = colors.accentCyan
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                     ) {
                         Icon(
                             Icons.Default.Share,
                             contentDescription = stringResource(R.string.logs_share_desc),
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }

@@ -130,7 +130,7 @@
     <string name="dark_mix_preset_medium">35% Мікс</string>
     <string name="dark_mix_preset_equal">50 / 50</string>
     <string name="dark_mix_main_weight_fmt">Частка переднього MAIN у темряві: %1$d%% (тиловий AUX: %2$d%%)</string>
-    <string name="dark_mix_main_weight_desc">0%% — у темряві покладатися лише на AUX (без відсвіту від обличчя); 100%% — лише передній MAIN.</string>
+    <string name="dark_mix_main_weight_desc">0% — у темряві покладатися лише на AUX (без відсвіту від обличчя); 100% — лише передній MAIN.</string>
     <string name="dark_mix_aux_ceiling_fmt">Поріг темряви за AUX: ≤ %1$d lx</string>
     <string name="dark_mix_aux_ceiling_desc">Поки задній AUX не вищий за це значення (+ плавний перехід на наступні 10 lx), працює мікшування.</string>
     <string name="dark_mix_breakout_fmt">Поріг пробою світла за MAIN: ≥ %1$d lx</string>
@@ -233,7 +233,7 @@
     <!-- Вкладка Довідка -->
     <string name="faq_title">Довідка та історія версій</string>
     <string name="faq_q0">Що нового у версії 1.5.2?</string>
-    <string name="faq_a0">1. Мікшер датчиків у темряві [Хук #5]: змішує фронтальний MAIN і тиловий AUX у темряві з живими повзунками частки MAIN/AUX (0–100%%), порога темряви за AUX (1–25 lx) і порога пробою за MAIN (20–150 lx), зупиняючи саморозгін яскравості від відбиття екрана від обличчя.\n2. Чисті логи без спаму GUARD_STATS: інтервал планового запису збільшено з 60 сек до 15 хвилин (3 хв у розширеному режимі, антидублювання 60 сек при блокуванні скидання, heartbeat раз на 60 хв).</string>
+    <string name="faq_a0">1. Мікшер датчиків у темряві [Хук #5]: змішує фронтальний MAIN і тиловий AUX у темряві з живими повзунками частки MAIN/AUX (0–100%), порога темряви за AUX (1–25 lx) і порога пробою за MAIN (20–150 lx), зупиняючи саморозгін яскравості від відбиття екрана від обличчя.\n2. Чисті логи без спаму GUARD_STATS: інтервал планового запису збільшено з 60 сек до 15 хвилин (3 хв у розширеному режимі, антидублювання 60 сек при блокуванні скидання, heartbeat раз на 60 хв).</string>
     <string name="faq_q1">У чому полягає баг автояскравості OxygenOS / ColorOS?</string>
     <string name="faq_a1">У прошивках OnePlus / OPPO (OxygenOS / ColorOS 12–17) контролер OplusAutomaticBrightnessController запускає таймер AlarmManager (зазвичай на 10 хвилин) під час вимкнення екрана. Після завершення часу викликається resetAutoBrightness() (або resetAutoBrightness(1) за активного DragOpt у ColorOS 17) і OplusBrightnessAmbientAdapter.resetAmbientAdapter("AutoReset"), що стирає навчену криву користувача.</string>
     <string name="faq_q2">Як поєднуються Vector Framework і KSUN + SUSFS?</string>
@@ -258,7 +258,7 @@
     <string name="hook_guide_4_desc">Подвійний перехоплювач: 4a вимикає приховане прогресивне затемнення після 20 хвилин у темній кімнаті; 4b утримує фізичний мінімум — або Авто 8.5 ніт (лише в автояскравості, не заважає ручному повзунку), або Власний безумовний поріг 1–150 ніт у будь-яких додатках. Керування: Налаштування [Хук #4].</string>
     <string name="hook_guide_5_title">360° Aux-балансувальник і вимикачі MAIN / AUX</string>
     <string name="hook_guide_5_method">LuxEvent$LuxEventResult.calculateAuxLux(float, float, ...)</string>
-    <string name="hook_guide_5_desc">Змішує фронтальний MAIN і тиловий AUX у темряві за вашими повзунками (0–100%% частка MAIN, поріг темряви AUX і поріг пробою MAIN), зупиняючи відсвіт від обличчя; в приміщенні згладжує стрибки тилового датчика (&gt;10 lx і &gt;1.15x: 60% змішування + EMA 0.35 нижче 200 lx) та виконує вимикачі MAIN/AUX. Керування: Налаштування [Хук #5] та Огляд.</string>
+    <string name="hook_guide_5_desc">Змішує фронтальний MAIN і тиловий AUX у темряві за вашими повзунками (0–100% частка MAIN, поріг темряви AUX і поріг пробою MAIN), зупиняючи відсвіт від обличчя; в приміщенні згладжує стрибки тилового датчика (&gt;10 lx і &gt;1.15x: 60% змішування + EMA 0.35 нижче 200 lx) та виконує вимикачі MAIN/AUX. Керування: Налаштування [Хук #5] та Огляд.</string>
     <string name="hook_guide_6_title">Жива користувацька крива яскравості</string>
     <string name="hook_guide_6_method">OplusDisplayBrightnessModel.getValueByCurve(String, float)</string>
     <string name="hook_guide_6_desc">Зчитує реальну штатну криву прошивки (STOCK_CURVE), а за увімкнення Власної кривої підмінює її в реальному часі за вашими 7 опорними точками (0–10 000 lx → ніт) без перезавантаження. Понад 10 000 lx бере максимум зі штатної HBM-кривої, якщо він вищий. Керування: Огляд → Графік кривої.</string>
@@ -269,7 +269,7 @@
     <string name="changelog_hide">Приховати список змін</string>
     <string name="changelog_show">Натисніть, щоб розгорнути (1.1 – 1.5.2)</string>
     <string name="changelog_v152_title">v1.5.2 (Мікшер датчиків у темряві та рідкісний GUARD_STATS у логах)</string>
-    <string name="changelog_v152_body">• Мікшер датчиків у темряві [Хук #5]: замінює штатний max(MAIN, AUX) у темряві на живе змішування MAIN + AUX (пресети та повзунки частки MAIN%%, порога темряви AUX і порога пробою MAIN) для захисту від саморозгону яскравості від обличчя.\n• Оптимізація логів: плановий запис GUARD_STATS збільшено з 60 сек до 15 хвилин (3 хв у розширеному режимі, антидублювання 60 сек при блокуванні скидання, heartbeat раз на 60 хв).</string>
+    <string name="changelog_v152_body">• Мікшер датчиків у темряві [Хук #5]: замінює штатний max(MAIN, AUX) у темряві на живе змішування MAIN + AUX (пресети та повзунки частки MAIN%, порога темряви AUX і порога пробою MAIN) для захисту від саморозгону яскравості від обличчя.\n• Оптимізація логів: плановий запис GUARD_STATS збільшено з 60 сек до 15 хвилин (3 хв у розширеному режимі, антидублювання 60 сек при блокуванні скидання, heartbeat раз на 60 хв).</string>
     <string name="changelog_v151_title">v1.5.1 (Фікс наближення у Хуку #7, прихований Vector/LSPosed і код дзвонилки)</string>
     <string name="changelog_v151_body">• Фікс датчика наближення в Хуку #7: виключено TYPE_PROXIMITY (tcs3720 Proximity) та Wise_RGB, кеш хендлів розширено до 4096 (під 0x06a5) — вимкнення PWM більше не ламає гасіння екрана під час дзвінка.\n• Відкриття прихованого Vector / LSPosed: запуск через BugreportWarningActivity (LAUNCH_MANAGER) і коди *#*#832867#*#* / *#*#5776733#*#*.\n• Безпечне приховування ярлика: вимикається лише launcher-alias, додаток завжди відкривається з Vector/LSPosed (MODULE_SETTINGS) та за кодом *#*#224#*#* (з авто-міграцією з v1.5.0).\n• Локалізація Changelog: історія версій повністю перекладена українською, російською та англійською.</string>
     <string name="changelog_v150_title">v1.5.0 (Vector Framework, 7 підтверджених хуків і статистика)</string>
